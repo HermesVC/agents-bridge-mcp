@@ -33,6 +33,7 @@ import { CURSOR_AGENT_MCP_INSTRUCTIONS, getCursorGuidelines } from "./guidelines
 import { formatCursorToolResult, formatErrorResult } from "./payload.js";
 
 import { buildDebugPrompt, buildReviewPrompt } from "./prompts.js";
+import { MCP_VERSION } from "./version.js";
 
 
 
@@ -42,7 +43,7 @@ const server = new McpServer(
 
     name: "cursor-agent-mcp",
 
-    version: "1.4.0",
+    version: MCP_VERSION,
 
   },
 
@@ -399,6 +400,8 @@ server.tool(
 
 
 const transport = new StdioServerTransport();
+
+process.stderr.write(`[cursor-agent-mcp] v${MCP_VERSION} ready (stdio)\n`);
 
 await server.connect(transport);
 

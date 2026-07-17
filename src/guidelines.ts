@@ -1,4 +1,6 @@
-export const CURSOR_AGENT_MCP_INSTRUCTIONS = `<cursor_agent_mcp version="1.3.0">
+import { MCP_VERSION } from "./version.js";
+
+export const CURSOR_AGENT_MCP_INSTRUCTIONS = `<cursor_agent_mcp version="${MCP_VERSION}">
 
 <who_calls_whom>
   YOU (OpenCode / local planner) call cursor_* tools on MCP server cursor-agent.
@@ -56,7 +58,7 @@ export const CURSOR_AGENT_MCP_INSTRUCTIONS = `<cursor_agent_mcp version="1.3.0">
 
 <tools>
   cursor_guidelines — this playbook
-  cursor_health — agent CLI, auth, busy
+  cursor_health — agent CLI, auth, busy, **mcp_version / mcp_latest_version / mcp_up_to_date**
   cursor_ask — one-shot (see decision_tree + cursor_ask_params)
   cursor_review — git diff review with MCP review router
   cursor_debug — debug hypothesis table only (symptom → hypotheses)

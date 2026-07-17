@@ -20,7 +20,7 @@ export const config = {
     "E:/Software/OpenServer/domains/vp",
   ),
   model: envString("CURSOR_AGENT_MODEL", ""),
-  timeoutMs: envInt("CURSOR_AGENT_TIMEOUT_MS", 1_800_000),
+  timeoutMs: envInt("CURSOR_AGENT_TIMEOUT_MS", 300_000),
   agentBin: envString("CURSOR_AGENT_BIN", "agent"),
 } as const;
 

@@ -1,14 +1,22 @@
 /** Smoke: plan mode must return non-empty text via --output-format json parser. */
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { runCursorAgent } from "../src/agent-runner.ts";
 
-const promptPath = path.join(process.cwd(), "logs", "latest-prompt.txt");
-const prompt = fs.existsSync(promptPath)
-  ? fs.readFileSync(promptPath, "utf8")
-  : "Reply with one sentence about VP parallel validation.";
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const useLatest = process.env.SMOKE_USE_LATEST === "1";
+const defaultPrompt = "Reply with one sentence about VP parallel validation.";
 
-console.log("prompt_chars:", prompt.length);
+let prompt = defaultPrompt;
+if (useLatest) {
+  const latestPath = path.join(root, "logs", "latest-prompt.txt");
+  if (fs.existsSync(latestPath)) {
+    prompt = fs.readFileSync(latestPath, "utf8");
+  }
+}
+
+console.log("prompt_chars:", prompt.length, useLatest ? "(from latest-prompt.txt)" : "(default short)");
 
 const result = await runCursorAgent({
   workspace: "E:/Software/OpenServer/domains/vp",

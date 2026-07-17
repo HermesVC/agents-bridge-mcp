@@ -1,7 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { execa } from "execa";
+import {
+  execAgent,
+  isProcessAlive,
+  killProcessTree,
+  describeAgentInvocation,
+} from "./agent-exec.js";
+import { getMcpVersionInfo } from "./mcp-version.js";
 import { config } from "./config.js";
 import { persistPrompt, persistRunStart } from "./payload.js";
 import { parseAgentPrintOutput } from "./parse-agent-output.js";
@@ -39,6 +45,7 @@ export interface CursorRunResult {
 
 /** Reject parallel sync cursor runs — same pattern as delegate DELEGATE_BUSY. */
 let syncRunInFlight = false;
+let delegateMcpDisabled = false;
 
 export class CursorBusyError extends Error {
   constructor() {
@@ -54,7 +61,48 @@ export function isCursorSyncRunInFlight(): boolean {
   return syncRunInFlight;
 }
 
+/**
+ * If a previous run lost its child process but the gate stayed locked, release it.
+ * Called before new tool invocations (health / cursor_*).
+ */
+export function tryRecoverStuckRun(): boolean {
+  if (!syncRunInFlight) {
+    return false;
+  }
+
+  const heartbeatFile = path.join(LOG_DIR, "running.json");
+  if (!fs.existsSync(heartbeatFile)) {
+    syncRunInFlight = false;
+    return true;
+  }
+
+  try {
+    const data = JSON.parse(fs.readFileSync(heartbeatFile, "utf8")) as {
+      pid?: number;
+      elapsed_sec?: number;
+    };
+    const pid = data.pid;
+    const elapsedSec = data.elapsed_sec ?? 0;
+
+    if (typeof pid === "number" && pid > 0 && !isProcessAlive(pid) && elapsedSec >= 60) {
+      syncRunInFlight = false;
+      try {
+        fs.unlinkSync(heartbeatFile);
+      } catch {
+        /* ignore */
+      }
+      return true;
+    }
+  } catch {
+    /* ignore malformed heartbeat */
+  }
+
+  return false;
+}
+
 async function withRunGate<T>(fn: () => Promise<T>): Promise<T> {
+  tryRecoverStuckRun();
+
   if (syncRunInFlight) {
     throw new CursorBusyError();
   }
@@ -67,11 +115,17 @@ async function withRunGate<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 async function disableDelegateMcp(): Promise<void> {
-  await execa(agentBin(), ["mcp", "disable", "delegate"], {
-    reject: false,
+  if (delegateMcpDisabled || process.env.CURSOR_AGENT_SKIP_DELEGATE_DISABLE === "1") {
+    return;
+  }
+
+  const result = await execAgent(agentBin(), ["mcp", "disable", "delegate"], {
     timeout: 15_000,
-    shell: process.platform === "win32",
   });
+  const combined = `${result.stdout}\n${result.stderr}`;
+  if (result.exitCode === 0 || /already disabled/i.test(combined)) {
+    delegateMcpDisabled = true;
+  }
 }
 
 export async function checkCursorHealth(): Promise<{
@@ -79,52 +133,69 @@ export async function checkCursorHealth(): Promise<{
   agentFound: boolean;
   apiKeySet: boolean;
   agentBin: string;
+  /** @deprecated Use agent_cli_version */
   version?: string;
+  agent_cli_version?: string;
+  mcp_name: string;
+  mcp_version: string;
+  mcp_latest_version: string;
+  mcp_up_to_date: boolean;
+  dist_mtime?: string;
   inFlight: boolean;
+  recovered?: boolean;
+  invoke?: string;
   detail?: string;
 }> {
+  const recovered = tryRecoverStuckRun();
   const apiKeySet = Boolean(config.apiKey || process.env.CURSOR_API_KEY?.trim());
   const bin = agentBin();
+  const mcpVersion = getMcpVersionInfo();
 
   try {
-    const versionRun = await execa(bin, ["--version"], {
-      reject: false,
+    const versionRun = await execAgent(bin, ["--version"], {
       timeout: 15_000,
-      shell: process.platform === "win32",
     });
-    const version = (versionRun.stdout || versionRun.stderr).trim();
-    const agentFound = versionRun.exitCode === 0 && version.length > 0;
+    const agentCliVersion = (versionRun.stdout || versionRun.stderr).trim();
+    const agentFound = versionRun.exitCode === 0 && agentCliVersion.length > 0;
 
     let loggedIn = apiKeySet;
     if (!loggedIn && agentFound) {
-      const statusRun = await execa(bin, ["status"], {
-        reject: false,
+      const statusRun = await execAgent(bin, ["status"], {
         timeout: 15_000,
-        shell: process.platform === "win32",
       });
       const statusText = `${statusRun.stdout}\n${statusRun.stderr}`;
       loggedIn = /Logged in/i.test(statusText) && statusRun.exitCode === 0;
     }
 
+    const staleMcpDetail = !mcpVersion.mcp_up_to_date
+      ? `MCP reload required: running ${mcpVersion.mcp_version}, latest on disk ${mcpVersion.mcp_latest_version}`
+      : undefined;
+
     return {
-      ok: agentFound && loggedIn,
+      ok: agentFound && loggedIn && mcpVersion.mcp_up_to_date,
       agentFound,
       apiKeySet: loggedIn,
       agentBin: bin,
-      version: agentFound ? version : undefined,
+      version: agentFound ? agentCliVersion : undefined,
+      agent_cli_version: agentFound ? agentCliVersion : undefined,
+      ...mcpVersion,
       inFlight: syncRunInFlight,
+      recovered: recovered || undefined,
+      invoke: describeAgentInvocation(bin),
       detail: !agentFound
         ? `agent CLI not found at ${bin}. Expected: ${agentPathHint()}. Install: irm https://cursor.com/install?win32=true | iex`
         : !loggedIn
           ? "Not authenticated — run: agent login OR set CURSOR_API_KEY in cursor-agent-mcp/.env"
-          : undefined,
+          : staleMcpDetail,
     };
   } catch (error) {
     return {
       ok: false,
       agentFound: false,
       apiKeySet,
+      ...mcpVersion,
       inFlight: syncRunInFlight,
+      recovered: recovered || undefined,
       detail: error instanceof Error ? error.message : String(error),
     };
   }
@@ -141,10 +212,8 @@ async function runCursorAgentInner(options: CursorRunOptions): Promise<CursorRun
   const apiKey = config.apiKey || process.env.CURSOR_API_KEY?.trim() || "";
 
   if (!apiKey) {
-    const statusRun = await execa(agentBin(), ["status"], {
-      reject: false,
+    const statusRun = await execAgent(agentBin(), ["status"], {
       timeout: 15_000,
-      shell: process.platform === "win32",
     });
     const statusText = `${statusRun.stdout}\n${statusRun.stderr}`;
     if (!/Logged in/i.test(statusText) || statusRun.exitCode !== 0) {
@@ -199,29 +268,38 @@ async function runCursorAgentInner(options: CursorRunOptions): Promise<CursorRun
 
   fs.mkdirSync(LOG_DIR, { recursive: true });
   const heartbeatFile = path.join(LOG_DIR, "running.json");
+  let childPid: number | undefined;
+  let agentTimedOut = false;
 
   const heartbeat = setInterval(() => {
     const elapsedSec = Math.round((Date.now() - t0) / 1000);
     fs.writeFileSync(
       heartbeatFile,
-      JSON.stringify({ at: new Date().toISOString(), elapsed_sec: elapsedSec, workspace: options.workspace }),
+      JSON.stringify({
+        at: new Date().toISOString(),
+        elapsed_sec: elapsedSec,
+        workspace: options.workspace,
+        pid: childPid,
+      }),
       "utf8",
     );
   }, 15_000);
 
   try {
-    const result = await execa(agentBin(), args, {
+    const result = await execAgent(agentBin(), args, {
       input: prompt,
       env: apiKey ? { ...process.env, CURSOR_API_KEY: apiKey } : process.env,
       timeout: timeoutMs,
-      reject: false,
-      shell: process.platform === "win32",
       all: true,
       maxBuffer: 50 * 1024 * 1024,
+      onSpawn: ({ pid }) => {
+        childPid = pid;
+      },
     });
 
     const combined = result.all ?? `${result.stdout}\n${result.stderr}`.trim();
     const timedOut = result.timedOut === true;
+    agentTimedOut = timedOut;
     const parsed = parseAgentPrintOutput(result.stdout ?? "");
     const responseText =
       parsed.text.trim() ||
@@ -272,6 +350,9 @@ async function runCursorAgentInner(options: CursorRunOptions): Promise<CursorRun
     };
   } finally {
     clearInterval(heartbeat);
+    if (agentTimedOut && childPid !== undefined && isProcessAlive(childPid)) {
+      await killProcessTree(childPid);
+    }
     try {
       fs.unlinkSync(path.join(LOG_DIR, "running.json"));
     } catch {

@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { MCP_VERSION } from "./version.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dist = path.join(root, "dist", "server.js");
@@ -27,9 +28,9 @@ function needsBuild(): boolean {
 
 export function maybeRebuildSync(): void {
   if (!needsBuild()) {
-    process.stderr.write("[cursor-agent-mcp] dist up to date\n");
+    process.stderr.write(`[cursor-agent-mcp] v${MCP_VERSION} dist up to date\n`);
     return;
   }
-  process.stderr.write("[cursor-agent-mcp] src changed — running build…\n");
+  process.stderr.write(`[cursor-agent-mcp] v${MCP_VERSION} src changed — running build…\n`);
   execFileSync("npm", ["run", "build"], { cwd: root, stdio: "inherit", shell: true });
 }

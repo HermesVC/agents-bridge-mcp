@@ -1,13 +1,14 @@
 {
   "name": "cursor-agent-mcp",
-  "version": "1.0.0",
+  "version": "1.5.1",
   "description": "MCP bridge: OpenCode/local agents invoke Cursor CLI agent (cloud planner)",
   "type": "module",
   "scripts": {
     "dev": "tsx src/server.ts",
     "build": "esbuild src/server.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/server.js",
     "start": "node dist/server.js",
-    "mcp": "node dist/server.js"
+    "mcp": "node dist/server.js",
+    "health": "tsx scripts/health.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",

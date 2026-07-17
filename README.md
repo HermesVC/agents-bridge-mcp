@@ -29,12 +29,39 @@ MCP-мост **OpenCode → Cursor agent CLI** (обратное направл�
 | Tool | Назначение |
 |------|------------|
 | `cursor_guidelines` | Playbook v1.1 — **если сомневаешься** |
-| `cursor_health` | agent CLI + auth + busy |
+| `cursor_health` | agent CLI + auth + busy + **MCP version** (`mcp_up_to_date`) |
 | `cursor_ask` | One-shot (см. decision tree) |
 | `cursor_review` | Code review diff |
 | `cursor_debug` | Hypothesis table only |
 
 **Лимит:** 1 sync `cursor_*` / turn. **Latency:** 15s–5min.
+
+## Версионирование MCP
+
+Единый источник: `src/version.ts` → `MCP_VERSION` (сейчас **1.5.1**).
+
+После правок:
+
+```powershell
+npm run build
+# затем MCP reload в OpenCode
+```
+
+Проверка через агента:
+
+```
+cursor_health()
+```
+
+| Поле | Значение |
+|------|----------|
+| `mcp_version` | версия **запущенного** процесса MCP |
+| `mcp_latest_version` | последняя версия **на диске** (`src/version.ts`) |
+| `mcp_up_to_date` | `true` если reload не нужен |
+| `dist_mtime` | когда собран `dist/server.js` |
+| `agent_cli_version` | версия Cursor agent CLI |
+
+Если `mcp_up_to_date: false` → перезагрузи MCP (OpenCode restart / MCP Reload).
 
 ## Setup
 
@@ -45,6 +72,34 @@ npm install && npm run build
 ```
 
 OpenCode: `~/.config/opencode/opencode.jsonc` → `cursor-agent`. После правок: restart Desktop + **новая** сессия.
+
+## Pi (pi-mcp-adapter)
+
+Pi вызывает `cursor-agent` через `~/.pi/agent/mcp.json`. **Клиентский** таймаут MCP `tools/call` по умолчанию **60 с** (MCP SDK) — из‑за этого `cursor_debug` / `cursor_ask` обрываются с `-32001: Request timed out`, хотя сервер ждёт дольше.
+
+Задайте `requestTimeoutMs` (мс) в `mcp.json` — **после патча pi-mcp-adapter** поле передаётся в `callTool`:
+
+```json
+{
+  "settings": {
+    "requestTimeoutMs": 300000
+  },
+  "mcpServers": {
+    "cursor-agent": {
+      "requestTimeoutMs": 300000,
+      "cwd": "E:/Software/OpenServer/domains/cursor-agent-mcp",
+      "..."
+    }
+  }
+}
+```
+
+| Уровень | Рекомендация |
+|---------|----------------|
+| `settings.requestTimeoutMs` | 300000 (5 мин) — дефолт для быстрых MCP |
+| `cursor-agent.requestTimeoutMs` | 300000 (5 мин) — совпадает с `CURSOR_AGENT_TIMEOUT_MS` на сервере |
+
+Перезапустите `pi` после правки `mcp.json`. Внутренний таймаут сервера (и **kill** процесса `agent` при превышении): `CURSOR_AGENT_TIMEOUT_MS=300000` в `cursor-agent-mcp/.env`.
 
 ## Примеры
 
