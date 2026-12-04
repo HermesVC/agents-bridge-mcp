@@ -34,7 +34,7 @@
       "preferProviderSuffix": "-sub",
       "fallbackModel": "llama-local/qwen3.8-flash-next",
       "maxConcurrent": 4,
-      "thinking": "medium",
+      "thinking": "xhigh",
       "readTimeoutMs": 600000,
       "editTimeoutMs": 7200000,
       "readTools": "read,grep,find,ls",
