@@ -34,6 +34,8 @@ import { formatCursorToolResult, formatErrorResult } from "./payload.js";
 
 import { buildDebugPrompt, buildReviewPrompt } from "./prompts.js";
 import { MCP_VERSION } from "./version.js";
+import { registerAgentTools } from "./agent-tools.js";
+import { backendConfig } from "./backends/agents-config.js";
 
 
 
@@ -41,7 +43,7 @@ const server = new McpServer(
 
   {
 
-    name: "cursor-agent-mcp",
+    name: "agent-bridge (cursor-agent-mcp)",
 
     version: MCP_VERSION,
 
@@ -110,6 +112,15 @@ async function wrapRun<T>(
 ): Promise<T | ReturnType<typeof formatErrorResult>> {
 
   try {
+
+    const cursor = backendConfig("cursor");
+    if (!cursor.enabled) {
+      // (agents.config.json: cursor off - the tools stay for the clients that name them, and say so)
+      throw new Error(
+        "the cursor backend is disabled in agents.config.json" + (cursor.note ? ` (${cursor.note})` : "") +
+          ". Use agent_ask / agent_review with backend=claude or backend=pi.",
+      );
+    }
 
     return await fn();
 
@@ -398,6 +409,8 @@ server.tool(
 );
 
 
+
+registerAgentTools(server);
 
 const transport = new StdioServerTransport();
 

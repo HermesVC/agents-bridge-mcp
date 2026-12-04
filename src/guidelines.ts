@@ -1,6 +1,11 @@
 import { MCP_VERSION } from "./version.js";
+import { AGENT_GUIDELINES } from "./agent-tools.js";
 
-export const CURSOR_AGENT_MCP_INSTRUCTIONS = `<cursor_agent_mcp version="${MCP_VERSION}">
+export const CURSOR_AGENT_MCP_INSTRUCTIONS = `<agent_bridge version="${MCP_VERSION}">
+${AGENT_GUIDELINES}
+</agent_bridge>
+
+<cursor_agent_mcp version="${MCP_VERSION}" status="disabled in agents.config.json unless its cursor backend says enabled">
 
 <who_calls_whom>
   YOU (OpenCode / local planner) call cursor_* tools on MCP server cursor-agent.

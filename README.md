@@ -1,4 +1,38 @@
-# cursor-agent-mcp
+# cursor-agent-mcp → agent-bridge (v2.0.0)
+
+MCP-мост: **запустить другого агента на задачу и получить его ответ**. Бэкенды — в `agents.config.json`:
+
+| Бэкенд | Что это | Статус |
+|--------|---------|--------|
+| `pi` | Pi + локальная модель (`llama-local`, 127.0.0.1:8095) — режим экономии | включён, по умолчанию |
+| `claude` | Claude Code headless (`claude -p --output-format json`) — режим качества (например, для Pi) | включён |
+| `cursor` | Cursor agent CLI (облако) | **выключен** (`enabled: false`); `cursor_*` отвечают «disabled» |
+
+Инструменты:
+- `agent_ask({ prompt, backend?, workspace?, access?, model?, timeout_ms? })` — `access: "read"` (по умолчанию, без правок) или `"edit"`;
+- `agent_review({ backend?, workspace?, base?, extra? })` — ревью диффа, только чтение;
+- `agent_health({ backend? })`, `agent_backends()`, `agent_guidelines()`.
+
+Правила:
+- Один прогон за раз на бэкенд.
+- Дочерний агент получает `AGENT_BRIDGE_DEPTH=n+1`. Сервер, запущенный внутри агента, не запускает следующего, поэтому агенты не зовут друг друга по кругу.
+- Ответ и лог — в `logs/latest-run.json`.
+
+Подключено:
+- Claude Code — `claude mcp add --scope user agent-bridge -- node scripts/mcp-entry.mjs`;
+- Pi — `~/.pi/agent/mcp.json`, запись `cursor-agent`.
+
+В Claude Code вызов локального агента идёт только по прямой просьбе пользователя (скилл `~/.claude/skills/local-agent`).
+
+Проверка: `node scripts/smoke-bridge.mjs [--run-pi] [--run-claude]`.
+
+Добавить бэкенд: `src/backends/<id>.ts`, реализующий `AgentBackend`, затем строка в `src/backends/registry.ts` и запись в `agents.config.json`.
+
+---
+
+Ниже — прежнее описание `cursor_*` (Cursor отключён в конфиге).
+
+## cursor_* (Cursor, отключён)
 
 MCP-мост **OpenCode → Cursor agent CLI** (обратное направление к `delegate-mcp`).
 

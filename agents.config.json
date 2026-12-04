@@ -1,0 +1,44 @@
+{
+  "_comment": [
+    "Agent backends of this MCP (agent_* tools). enabled=false keeps a backend's code and settings but refuses its calls.",
+    "cursor: no longer used (Claude Code + the local model instead); set enabled=true to bring cursor_* and backend=cursor back.",
+    "claude: Claude Code headless (claude -p) - the quality mode, e.g. for the local Pi agent to call.",
+    "pi: Pi with the local model (llama-local on 127.0.0.1:8095) - the cheap mode, e.g. for Claude Code to delegate to.",
+    "readTimeoutMs: a read-only run's limit (10 min), editTimeoutMs: an editing run's (2 h); timeoutMs, if set, is the fallback for both; timeout_ms in a call overrides them.",
+    "Each run's child gets AGENT_BRIDGE_DEPTH=n+1; a server started inside such a child (the agent's own MCP) refuses to run another, so agents cannot call each other in a loop.",
+    "maxConcurrent: how many runs of a backend may go at once (default 1). pi 4 = WHIRL's 4 slots; with Strata on 8095 parallel runs only share its speed.",
+    "pi model \"auto\": GET serverUrl/models, then the provider of ~/.pi/agent/models.json on the same baseUrl that lists that id (a '-sub' provider preferred: the 128k subagent entries); nothing found (e.g. Strata) -> fallbackModel."
+  ],
+  "defaultBackend": "pi",
+  "backends": {
+    "cursor": {
+      "enabled": false,
+      "note": "Cursor is not used any more. The cursor_* tools and backend=cursor answer 'disabled' until this is true."
+    },
+    "claude": {
+      "enabled": true,
+      "bin": "C:/Users/<user>/.local/bin/claude.exe",
+      "model": "",
+      "readTimeoutMs": 600000,
+      "editTimeoutMs": 7200000,
+      "editPermissionMode": "acceptEdits",
+      "allowedTools": [],
+      "extraArgs": []
+    },
+    "pi": {
+      "enabled": true,
+      "bin": "C:/Program Files/nodejs/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js",
+      "node": "C:/Program Files/nodejs/node.exe",
+      "model": "auto",
+      "serverUrl": "http://127.0.0.1:8095/v1",
+      "preferProviderSuffix": "-sub",
+      "fallbackModel": "llama-local/qwen3.8-flash-next",
+      "maxConcurrent": 4,
+      "thinking": "medium",
+      "readTimeoutMs": 600000,
+      "editTimeoutMs": 7200000,
+      "readTools": "read,grep,find,ls",
+      "extraArgs": []
+    }
+  }
+}
