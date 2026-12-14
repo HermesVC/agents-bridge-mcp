@@ -67,6 +67,22 @@ export interface RunStatus {
   result_ready: boolean;
 }
 
+/** The plain text of a Pi user message: a string, or the text blocks of a content array. */
+function userMessageText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((b) => (b && typeof b === "object" && typeof (b as { text?: unknown }).text === "string" ? (b as { text: string }).text : ""))
+      .join("\n");
+  }
+  return shortJson(content, 2000);
+}
+
+/** Whitespace-insensitive form for matching a sent message against the echoed one. */
+function normalizeForMatch(s: string): string {
+  return s.replace(/\s+/g, " ").trim();
+}
+
 function shortJson(v: unknown, max = 300): string {
   let s: string;
   try {
@@ -430,8 +446,10 @@ export class AgentRun {
     if (type === "message_start") {
       const msg = rec.message as { role?: string; content?: unknown } | undefined;
       if (msg?.role === "user") {
-        const text = typeof msg.content === "string" ? msg.content : shortJson(msg.content, 2000);
-        const m = this.awaitingReply.find((x) => !x.delivered && text.includes(x.text.slice(0, 80)));
+        // Compare plain text, not JSON: JSON escapes quotes and newlines, so a message with a quote in its
+        // first 80 chars never matched, stayed "undelivered" and was re-sent on every agent_settled (FIX-4a, 2026-12-14).
+        const text = normalizeForMatch(userMessageText(msg.content));
+        const m = this.awaitingReply.find((x) => !x.delivered && text.includes(normalizeForMatch(x.text).slice(0, 80)));
         if (m) {
           m.delivered = true;   // (the steer reached the model: the next assistant message answers it)
           this.push("user", `[question delivered] ${m.text}`);
@@ -488,6 +506,11 @@ export class AgentRun {
         // (the agent finished before a question reached it: it is idle now, so the question starts a new turn)
         for (const m of [...this.outbox.splice(0), ...undelivered]) {
           if (!this.awaitingReply.includes(m)) this.awaitingReply.push(m);
+          // A prompt to an idle agent always reaches the model: mark it delivered now, so it can never be sent twice.
+          if (!m.delivered) {
+            m.delivered = true;
+            this.push("user", `[question delivered as a new turn] ${m.text}`);
+          }
           this.send({ type: "prompt", message: m.text });
         }
         return;
