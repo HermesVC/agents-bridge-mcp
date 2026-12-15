@@ -5,7 +5,7 @@ import fs from "node:fs";
 const bin =
   process.env.CURSOR_AGENT_BIN ||
   path.join(process.env.LOCALAPPDATA, "cursor-agent", "agent.cmd");
-const ws = "E:/Software/OpenServer/domains/vp";
+const ws = process.env.CURSOR_AGENT_DEFAULT_WORKSPACE?.trim() || process.cwd();
 const prompt = "Reply with exactly one word: capture-test";
 
 const baseArgs = ["-p", "--trust", "--approve-mcps", "--workspace", ws, "--mode", "ask"];

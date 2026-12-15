@@ -53,7 +53,7 @@ ${AGENT_GUIDELINES}
 
 <workspace>
   workspace: absolute path OR alias "vp" (default VP repo). Do NOT pass bare "vp" as relative cwd.
-  Omit workspace to use default E:/Software/OpenServer/domains/vp.
+  Omit workspace to use CURSOR_AGENT_DEFAULT_WORKSPACE from .env (see .env.example).
 </workspace>
 
 <auth>

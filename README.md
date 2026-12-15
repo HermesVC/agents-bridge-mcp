@@ -8,6 +8,13 @@ MCP-мост: **запустить другого агента на задачу
 | `claude` | Claude Code headless (`claude -p --output-format json`) — режим качества (например, для Pi) | включён |
 | `cursor` | Cursor agent CLI (облако) | **выключен** (`enabled: false`); `cursor_*` отвечают «disabled» |
 
+Предварительные требования (зависят от включённых бэкендов):
+- `claude` — Claude Code CLI на PATH и залогиненный (`claude`)
+- `pi` — `pi` на PATH + OpenAI-совместимый локальный сервер на `127.0.0.1:8095` (адрес настраивается через `serverUrl` в `agents.config.json`)
+- Node.js ≥ 20
+
+Подъём с нуля, переменные окружения и отладка — в [AGENTS.md](AGENTS.md).
+
 Инструменты:
 - `agent_ask({ prompt, backend?, workspace?, access?, model?, timeout_ms? })` — `access: "read"` (по умолчанию, без правок) или `"edit"`;
 - `agent_review({ backend?, workspace?, base?, extra? })` — ревью диффа, только чтение;
@@ -100,7 +107,7 @@ cursor_health()
 ## Setup
 
 ```powershell
-cd E:\Software\OpenServer\domains\cursor-agent-mcp
+cd <repo>
 npm install && npm run build
 # agent login  OR  copy .env.example .env + CURSOR_API_KEY
 ```
@@ -121,7 +128,7 @@ Pi вызывает `cursor-agent` через `~/.pi/agent/mcp.json`. **Клие
   "mcpServers": {
     "cursor-agent": {
       "requestTimeoutMs": 300000,
-      "cwd": "E:/Software/OpenServer/domains/cursor-agent-mcp",
+      "cwd": "<repo>",
       "..."
     }
   }
@@ -140,7 +147,7 @@ Pi вызывает `cursor-agent` через `~/.pi/agent/mcp.json`. **Клие
 ```
 cursor_guidelines()
 cursor_health()
-cursor_review({ workspace: "E:/Software/OpenServer/domains/vp" })
+cursor_review({ workspace: "<your workspace>" })
 cursor_debug({ symptom: "validate падает на stone после save", module: "validation" })
 cursor_ask({ prompt: "План merge .gitignore Makefile composer.lock", mode: "plan" })
 ```

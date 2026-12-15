@@ -8,7 +8,8 @@
     "Each run's child gets AGENT_BRIDGE_DEPTH=n+1; a server started inside such a child (the agent's own MCP) refuses to run another, so agents cannot call each other in a loop.",
     "maxConcurrent: how many runs of a backend may go at once (default 1). pi 4 = WHIRL's 4 slots; with Strata on 8095 parallel runs only share its speed.",
     "bin/node: keep this file machine-neutral (names on PATH). Machine-specific absolute paths go into an untracked config via AGENT_BRIDGE_CONFIG (see .env.example).",
-    "pi model \"auto\": GET serverUrl/models, then the provider of ~/.pi/agent/models.json on the same baseUrl that lists that id (a '-sub' provider preferred: the 128k subagent entries); nothing found (e.g. Strata) -> fallbackModel."
+    "pi model \"auto\": GET serverUrl/models, then the provider of ~/.pi/agent/models.json on the same baseUrl that lists that id (a '-sub' provider preferred: the 128k subagent entries); nothing found (e.g. Strata) -> fallbackModel.",
+    "bin/node omitted on purpose: resolved from PATH (cross-spawn handles .cmd shims on Windows). Keep this file machine-neutral; absolute paths only in an untracked config via AGENT_BRIDGE_CONFIG."
   ],
   "defaultBackend": "pi",
   "backends": {
@@ -28,8 +29,6 @@
     },
     "pi": {
       "enabled": true,
-      "bin": "C:/Program Files/nodejs/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js",
-      "node": "C:/Program Files/nodejs/node.exe",
       "model": "auto",
       "serverUrl": "http://127.0.0.1:8095/v1",
       "preferProviderSuffix": "-sub",

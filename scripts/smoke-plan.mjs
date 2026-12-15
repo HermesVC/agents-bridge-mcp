@@ -19,7 +19,7 @@ if (useLatest) {
 console.log("prompt_chars:", prompt.length, useLatest ? "(from latest-prompt.txt)" : "(default short)");
 
 const result = await runCursorAgent({
-  workspace: "E:/Software/OpenServer/domains/vp",
+  workspace: process.env.CURSOR_AGENT_DEFAULT_WORKSPACE?.trim() || process.cwd(),
   prompt,
   tool: "cursor_ask",
   mode: "plan",

@@ -2,6 +2,9 @@
   "name": "cursor-agent-mcp",
   "version": "2.0.0",
   "description": "MCP bridge: run another coding agent (Claude Code, Pi with the local model; Cursor, disabled) and get its answer",
+  "engines": {
+    "node": ">=20"
+  },
   "type": "module",
   "scripts": {
     "dev": "tsx src/server.ts",

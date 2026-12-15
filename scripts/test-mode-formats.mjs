@@ -2,7 +2,7 @@ import { execa } from "execa";
 import path from "node:path";
 
 const bin = path.join(process.env.LOCALAPPDATA, "cursor-agent", "agent.cmd");
-const ws = "E:/Software/OpenServer/domains/vp";
+const ws = process.env.CURSOR_AGENT_DEFAULT_WORKSPACE?.trim() || process.cwd();
 const prompt = "Reply with exactly: mode-check";
 
 for (const mode of ["ask", "plan", "default"]) {

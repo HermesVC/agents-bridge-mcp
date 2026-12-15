@@ -27,7 +27,7 @@ opencode.exe                          ← сессия OpenCode / opencode serve
 
 Пути по умолчанию:
 
-- MCP root: `E:\Software\OpenServer\domains\cursor-agent-mcp`
+- MCP root: `<repo>`
 - Agent CLI: `%LOCALAPPDATA%\cursor-agent\agent.cmd` (конфиг) → **runtime: `versions/<ver>/node.exe index.js`**
 - OpenCode MCP config: `%USERPROFILE%\.config\opencode\opencode.jsonc` → блок `cursor-agent`
 - OpenCode serve (если отдельно): порт **4096** (`opencode serve --port 4096`)
@@ -66,9 +66,9 @@ opencode.exe                          ← сессия OpenCode / opencode serve
 ### Быстрая проверка «идёт ли run»
 
 ```powershell
-Get-Content E:\Software\OpenServer\domains\cursor-agent-mcp\logs\running.json -ErrorAction SilentlyContinue
-Get-Content E:\Software\OpenServer\domains\cursor-agent-mcp\logs\latest-run.json -ErrorAction SilentlyContinue
-Get-Content E:\Software\OpenServer\domains\cursor-agent-mcp\logs\latest-prompt.txt -ErrorAction SilentlyContinue | Select-Object -First 5
+Get-Content <repo>\logs\running.json -ErrorAction SilentlyContinue
+Get-Content <repo>\logs\latest-run.json -ErrorAction SilentlyContinue
+Get-Content <repo>\logs\latest-prompt.txt -ErrorAction SilentlyContinue | Select-Object -First 5
 ```
 
 ### Все процессы MCP-сервера
@@ -141,7 +141,7 @@ Get-CimInstance Win32_Process |
 Удалить **устаревший** heartbeat (если `finally` в runner не успел):
 
 ```powershell
-Remove-Item E:\Software\OpenServer\domains\cursor-agent-mcp\logs\running.json -ErrorAction SilentlyContinue
+Remove-Item <repo>\logs\running.json -ErrorAction SilentlyContinue
 ```
 
 **После kill — обязательно перезагрузить MCP:**
