@@ -13,6 +13,37 @@ MCP-мост: **запустить другого агента на задачу
 - `pi` — `pi` на PATH + OpenAI-совместимый локальный сервер на `127.0.0.1:8095` (адрес настраивается через `serverUrl` в `agents.config.json`)
 - Node.js ≥ 20
 
+### Какую модель берёт бэкенд `pi`
+
+При `"model": "auto"` (так в `agents.config.json`) мост перед каждым запуском:
+
+1. спрашивает сервер `GET <serverUrl>/models` и берёт первый id;
+2. ищет в `~/.pi/agent/models.json` провайдера с тем же `baseUrl`, у которого есть модель с этим id
+   (при нескольких — тот, чьё имя кончается на `preferProviderSuffix`, по умолчанию `-sub`);
+3. запускает Pi с `--model <провайдер>/<id>`.
+
+Не нашлось — берётся `fallbackModel` из конфига, а без него **модель Pi по умолчанию**
+(какая стоит у Pi; это может быть и облачная). Минимальная запись в `~/.pi/agent/models.json`:
+
+```json
+{
+  "providers": {
+    "local": {
+      "baseUrl": "http://127.0.0.1:8095/v1",
+      "api": "openai-completions",
+      "apiKey": "none",
+      "models": [
+        { "id": "<id из ответа /models>", "reasoning": true, "contextWindow": 131072, "maxTokens": 32768 }
+      ]
+    }
+  }
+}
+```
+
+`baseUrl` должен совпадать с `serverUrl` бэкенда (`localhost` и `127.0.0.1` считаются одним адресом).
+Без автоопределения: `"model": "local/<id>"` в конфиге бэкенда.
+Проверка: `agent_health({ backend: "pi" })` показывает, какую модель он выбрал и почему.
+
 Подъём с нуля, переменные окружения и отладка — в [AGENTS.md](AGENTS.md).
 
 Инструменты:
@@ -26,7 +57,7 @@ MCP-мост: **запустить другого агента на задачу
 - Ответ и лог — в `logs/latest-run.json`.
 
 Подключено:
-- Claude Code — `claude mcp add --scope user agent-bridge -- node scripts/mcp-entry.mjs`;
+- Claude Code — `claude mcp add --scope user agent-bridge -- node <repo>/scripts/mcp-entry.mjs` (путь абсолютный: Claude Code запускает MCP из папки текущего проекта, не из репо);
 - Pi — `~/.pi/agent/mcp.json`, запись `cursor-agent`.
 
 В Claude Code вызов локального агента идёт только по прямой просьбе пользователя (скилл `~/.claude/skills/local-agent`).

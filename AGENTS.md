@@ -25,7 +25,9 @@ npm run build             # esbuild → dist/server.js (MCP-энтри пере�
 
 Регистрация MCP-сервера у клиентов (команда реестра — из README, раздел «Подключено»):
 
-- Claude Code: `claude mcp add --scope user agent-bridge -- node scripts/mcp-entry.mjs`
+- Claude Code: `claude mcp add --scope user agent-bridge -- node <repo>/scripts/mcp-entry.mjs`
+  (`<repo>` — абсолютный путь к корню репо: Claude Code запускает MCP из папки
+  текущего проекта, относительный путь там не найдётся)
 - Pi: запись `cursor-agent` в `~/.pi/agent/mcp.json` (cwd — корень репо).
 
 Проверка после установки:
