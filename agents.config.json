@@ -30,9 +30,6 @@
     "pi": {
       "enabled": true,
       "model": "auto",
-      "serverUrl": "http://127.0.0.1:8095/v1",
-      "preferProviderSuffix": "-sub",
-      "fallbackModel": "llama-local/qwen3.8-flash-next",
       "maxConcurrent": 4,
       "thinking": "xhigh",
       "readTimeoutMs": 600000,
