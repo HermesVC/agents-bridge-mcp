@@ -1,4 +1,7 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
+// (cross-spawn, as execa uses it: on Windows node's own spawn finds neither npm's .cmd shims on PATH, such as pi.cmd,
+//  nor runs them without a shell)
+import spawn from "cross-spawn";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -259,7 +262,7 @@ export class AgentRun {
       cwd: this.workspace,
       env: { ...process.env, AGENT_BRIDGE_DEPTH: String(bridgeDepth() + 1) },
       windowsHide: true,
-    });
+    }) as ChildProcessWithoutNullStreams;
     p.stdout.on("data", lineSplitter((line) => this.onLine(line)));
     let errTail = "";
     p.stderr.on("data", (c: Buffer) => {
