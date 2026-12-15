@@ -7,6 +7,7 @@
     "readTimeoutMs: a read-only run's limit (10 min), editTimeoutMs: an editing run's (2 h); timeoutMs, if set, is the fallback for both; timeout_ms in a call overrides them.",
     "Each run's child gets AGENT_BRIDGE_DEPTH=n+1; a server started inside such a child (the agent's own MCP) refuses to run another, so agents cannot call each other in a loop.",
     "maxConcurrent: how many runs of a backend may go at once (default 1). pi 4 = WHIRL's 4 slots; with Strata on 8095 parallel runs only share its speed.",
+    "bin/node: keep this file machine-neutral (names on PATH). Machine-specific absolute paths go into an untracked config via AGENT_BRIDGE_CONFIG (see .env.example).",
     "pi model \"auto\": GET serverUrl/models, then the provider of ~/.pi/agent/models.json on the same baseUrl that lists that id (a '-sub' provider preferred: the 128k subagent entries); nothing found (e.g. Strata) -> fallbackModel."
   ],
   "defaultBackend": "pi",
@@ -17,7 +18,7 @@
     },
     "claude": {
       "enabled": true,
-      "bin": "C:/Users/<user>/.local/bin/claude.exe",
+      "bin": "claude",
       "model": "",
       "readTimeoutMs": 600000,
       "editTimeoutMs": 7200000,

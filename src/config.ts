@@ -15,10 +15,8 @@ function envInt(name: string, fallback: number): number {
 
 export const config = {
   apiKey: envString("CURSOR_API_KEY", ""),
-  defaultWorkspace: envString(
-    "CURSOR_AGENT_DEFAULT_WORKSPACE",
-    "E:/Software/OpenServer/domains/vp",
-  ),
+  // Machine-specific: set CURSOR_AGENT_DEFAULT_WORKSPACE in .env (see .env.example).
+  defaultWorkspace: envString("CURSOR_AGENT_DEFAULT_WORKSPACE", ""),
   model: envString("CURSOR_AGENT_MODEL", ""),
   timeoutMs: envInt("CURSOR_AGENT_TIMEOUT_MS", 300_000),
   agentBin: envString("CURSOR_AGENT_BIN", "agent"),

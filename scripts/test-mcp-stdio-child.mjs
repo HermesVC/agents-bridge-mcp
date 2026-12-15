@@ -1,14 +1,22 @@
 import { execAgent } from "../src/agent-exec.ts";
 
+// Machine-specific paths come from the environment (see .env.example), never from this file.
+const bin = process.env.CURSOR_AGENT_BIN?.trim() || "agent";
+const workspace = process.env.CURSOR_AGENT_DEFAULT_WORKSPACE?.trim();
+if (!workspace) {
+  console.error("Set CURSOR_AGENT_DEFAULT_WORKSPACE (see .env.example) before running this script.");
+  process.exit(1);
+}
+
 const t0 = Date.now();
 const result = await execAgent(
-  "C:/Users/<user>/AppData/Local/cursor-agent/agent.cmd",
+  bin,
   [
     "-p",
     "--trust",
     "--approve-mcps",
     "--workspace",
-    "E:/Software/OpenServer/domains/vp",
+    workspace,
     "--mode",
     "ask",
     "--output-format",
