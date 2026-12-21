@@ -6,7 +6,7 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { backendConfig, timeoutFor } from "./agents-config.js";
+import { backendConfig, heartbeatConfig, timeoutFor, type ResolvedHeartbeat } from "./agents-config.js";
 import { resolvePiModel } from "./pi-model.js";
 import { acquire, bridgeDepth, killTree, release } from "./child.js";
 import type { AgentAccess } from "./types.js";
@@ -28,6 +28,18 @@ const LOG_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..",
 const TAIL_CHARS = 4000;            // (the heartbeat's tail: about 1000 tokens)
 const RING_CHARS = 32_000;          // (what is kept to make the tail from)
 const STALL_MS = 5 * 60_000;        // (no event for this long, outside a compaction or a running tool: "stalled")
+const HEARTBEAT_TICK_MS = 10_000;   // (the scheduler's granularity: a due heartbeat is emitted on the next tick)
+const TOOL_RECORDS_KEPT = 10;       // (tool calls kept for the heartbeat's "last N" - more than it can show)
+const HEARTBEAT_LOG = path.resolve(LOG_DIR, "..", "heartbeats.log");   // (one line per heartbeat across all runs)
+
+/**
+ * The bridge's own periodic report (heartbeat): the model never sees it and nothing is asked of it - the bridge
+ * just reads the event stream that already flows from the agent process and snapshots what it observed.
+ */
+const HEARTBEAT_DISCLAIMER =
+  "Automated heartbeat from the agent-bridge process (not from the model, no model call was made): a brief progress " +
+  "snapshot - the most recent tool calls and a short sample of the text the agent's model produced - so the planning " +
+  "agent can tell that work continues and spot a looping model or a stuck agent. It is not an answer; no reply needed.";
 
 export type RunPhase =
   | "starting" | "thinking" | "writing" | "tool" | "compacting" | "waiting" | "done" | "error" | "cancelled" | "timed_out";
@@ -36,6 +48,42 @@ interface Entry {
   at: number;
   kind: "thinking" | "text" | "tool_call" | "tool_result" | "compaction" | "user" | "note";
   text: string;
+}
+
+/** One tool call of the running agent, timed by the bridge itself (the model knows nothing about this). */
+interface ToolCallRecord {
+  key: string;            // (pi's toolCallId / claude's tool_use id; a generated fallback when the stream has none)
+  name: string;
+  args: string;           // (truncated at capture: the heartbeat shows commands and arguments, never results)
+  startedAt: number;
+  durationMs?: number;
+  error?: boolean;
+  ended: boolean;
+}
+
+export interface HeartbeatToolCall {
+  tool: string;
+  args: string;
+  duration_ms: number | null;   // (null while the call is still running)
+  running: boolean;
+  error?: boolean;
+  started_at: string;
+}
+
+export interface HeartbeatReport {
+  generated_at: string;
+  run_id: string;
+  backend: string;
+  phase: RunPhase;
+  elapsed_ms: number;
+  since_last_event_ms: number;
+  status: "ok" | "attention";
+  summary: string;
+  disclaimer: string;
+  last_tool_calls: HeartbeatToolCall[];
+  model_text_tail: string;
+  loop_suspect?: string;
+  stalled: boolean;
 }
 
 interface PendingMessage {
@@ -136,6 +184,10 @@ export class AgentRun {
   private doneWaiters: Array<() => void> = [];
   private claudeResults = 0;
   private claudeSent = 1;                      // (claude: user messages sent - the first is the task)
+  private toolRecords: ToolCallRecord[] = [];
+  private toolSeq = 0;
+  private lastHeartbeatReport?: HeartbeatReport;
+  nextHeartbeatAt = 0;                         // (set by start(); the scheduler emits once it passes)
 
   constructor(
     readonly backend: "pi" | "claude",
@@ -172,6 +224,118 @@ export class AgentRun {
     });
     const all = lines.join("\n");
     return all.length > TAIL_CHARS ? "…" + all.slice(-TAIL_CHARS) : all;
+  }
+
+  // ---- the periodic heartbeat (the bridge's own report; the model is never asked and never told)
+
+  /** The last `chars` characters of what the model produced (thinking + text; tool calls are reported separately). */
+  private modelTextTail(chars: number): string {
+    let out = "";
+    for (let i = this.ring.length - 1; i >= 0 && out.length < chars; i--) {
+      const e = this.ring[i];
+      if (e.kind === "thinking" || e.kind === "text") out = e.text + out;
+    }
+    return out.length > chars ? "…" + out.slice(-chars) : out;
+  }
+
+  private rememberToolStart(key: string | undefined, name: string, args: string): void {
+    this.toolRecords.push({ key: key || `${name}@${++this.toolSeq}`, name, args, startedAt: Date.now(), ended: false });
+    if (this.toolRecords.length > TOOL_RECORDS_KEPT) this.toolRecords.shift();
+  }
+
+  /** Pair the end of a call with its start: by the tool-call id, else the newest unfinished call of the same name. */
+  private endToolCall(
+    key: string | undefined,
+    name: string | undefined,
+    error: boolean | undefined,
+    reportedMs: number | undefined,
+  ): void {
+    let rec = key ? this.toolRecords.find((r) => r.key === key && !r.ended) : undefined;
+    if (!rec && name) {
+      for (let i = this.toolRecords.length - 1; i >= 0; i--) {
+        if (!this.toolRecords[i].ended && this.toolRecords[i].name === name) {
+          rec = this.toolRecords[i];
+          break;
+        }
+      }
+    }
+    if (!rec) return;
+    rec.ended = true;
+    rec.error = error === true;
+    rec.durationMs =
+      typeof reportedMs === "number" && Number.isFinite(reportedMs) && reportedMs >= 0
+        ? Math.round(reportedMs)   // (pi reports durationMs itself; prefer the agent's own number)
+        : Date.now() - rec.startedAt;
+  }
+
+  /**
+   * The heartbeat report: a pure snapshot of what the bridge observed - no model call, nothing sent to the agent.
+   * The disclaimer travels with it, so the planning agent reads it as a progress snapshot, not as an answer.
+   */
+  heartbeat(hb: ResolvedHeartbeat): HeartbeatReport {
+    const since = Date.now() - this.lastEventAt;
+    const active = !this.finished;
+    const stalled = active && since > STALL_MS && this.phase !== "compacting" && this.phase !== "tool";
+    const loop = active ? this.loopSuspect() : undefined;
+    const reasons: string[] = [];
+    if (stalled) reasons.push(`no event for ${Math.round(since / 1000)} s (phase: ${this.phase})`);
+    if (loop) reasons.push(loop);
+    const tools: HeartbeatToolCall[] = this.toolRecords.slice(-hb.toolsCount).map((r) => ({
+      tool: r.name,
+      args: r.args,
+      duration_ms: r.ended ? r.durationMs ?? Date.now() - r.startedAt : null,
+      running: !r.ended,
+      ...(r.error ? { error: true } : {}),
+      started_at: new Date(r.startedAt).toISOString(),
+    }));
+    return {
+      generated_at: new Date().toISOString(),
+      run_id: this.id,
+      backend: this.backend,
+      phase: this.phase,
+      elapsed_ms: Date.now() - this.startedAt,
+      since_last_event_ms: since,
+      status: reasons.length ? "attention" : "ok",
+      summary: reasons.length ? `Attention: ${reasons.join("; ")}.` : "All fine: the agent is working.",
+      disclaimer: HEARTBEAT_DISCLAIMER,
+      last_tool_calls: tools,
+      model_text_tail: this.modelTextTail(hb.textChars),
+      ...(loop ? { loop_suspect: loop } : {}),
+      stalled,
+    };
+  }
+
+  /** Build, keep for agent_status, and persist: the per-run JSON plus one line in logs/heartbeats.log. */
+  emitHeartbeat(hb: ResolvedHeartbeat): HeartbeatReport {
+    const report = this.heartbeat(hb);
+    this.lastHeartbeatReport = report;
+    try {
+      fs.mkdirSync(LOG_DIR, { recursive: true });
+      fs.writeFileSync(path.join(LOG_DIR, `${this.id}.heartbeat.json`), JSON.stringify(report, null, 2), "utf8");
+    } catch {
+      /* logs are best effort */
+    }
+    this.logHeartbeatLine(report.status, report.summary, report.generated_at);
+    return report;
+  }
+
+  /** One line of logs/heartbeats.log: time, run id, backend, status (ok | attention | finished), summary.
+   *  A watcher (e.g. Claude Code's Monitor on this file) can wake on "attention" and "finished" only. */
+  private logHeartbeatLine(status: string, summary: string, at = new Date().toISOString()): void {
+    try {
+      fs.mkdirSync(path.dirname(HEARTBEAT_LOG), { recursive: true });
+      fs.appendFileSync(HEARTBEAT_LOG, `${at}\t${this.id}\t${this.backend}\t${status}\t${summary.replace(/\s+/g, " ")}\n`, "utf8");
+    } catch {
+      /* logs are best effort */
+    }
+  }
+
+  lastHeartbeat(): HeartbeatReport | undefined {
+    return this.lastHeartbeatReport;
+  }
+
+  nextHeartbeatInMs(): number {
+    return this.nextHeartbeatAt ? Math.max(0, this.nextHeartbeatAt - Date.now()) : 0;
   }
 
   /** The same tool call (name and arguments) three times in a row, or one long line repeated over and over. */
@@ -241,6 +405,7 @@ export class AgentRun {
   // ---- lifecycle
 
   start(): void {
+    const hb = heartbeatConfig();   // (read before acquire: a broken config file must not leak a backend slot)
     acquire(this.backend);
     try {
       if (this.backend === "pi") {
@@ -254,6 +419,7 @@ export class AgentRun {
     }
     const limit = timeoutFor(this.backend, this.access, this.opts.timeoutMs);
     this.timer = setTimeout(() => this.finish("timed_out", `timed out after ${limit} ms`), limit);
+    this.nextHeartbeatAt = Date.now() + hb.intervalMs;   // (the first report one interval in; the scheduler keeps it going)
     this.persist();
   }
 
@@ -342,6 +508,7 @@ export class AgentRun {
     }
     release(this.backend);
     this.persist();
+    this.logHeartbeatLine("finished", `Finished: ${phase}${this.error ? ` - ${this.error.slice(0, 200)}` : ""}.`);
     for (const w of this.doneWaiters.splice(0)) w();
   }
 
@@ -479,12 +646,19 @@ export class AgentRun {
       this.toolSigs.push(`${name} ${args}`);
       if (this.toolSigs.length > 20) this.toolSigs.shift();
       this.push("tool_call", `${name} ${args}`);
+      this.rememberToolStart(typeof rec.toolCallId === "string" ? rec.toolCallId : undefined, name, args);
       return;
     }
     if (type === "tool_execution_end") {
       const result = rec.result as { content?: Array<{ text?: string }> } | undefined;
       const text = (result?.content ?? []).map((c) => c.text ?? "").join(" ");
       this.push("tool_result", `${rec.toolName}${rec.isError ? " ERROR" : ""}: ${text.slice(0, 300)}`);
+      this.endToolCall(
+        typeof rec.toolCallId === "string" ? rec.toolCallId : undefined,
+        typeof rec.toolName === "string" ? rec.toolName : undefined,
+        rec.isError,
+        typeof rec.durationMs === "number" ? rec.durationMs : undefined,
+      );
       this.phase = "thinking";
       return;
     }
@@ -556,6 +730,7 @@ export class AgentRun {
           this.toolSigs.push(sig);
           if (this.toolSigs.length > 20) this.toolSigs.shift();
           this.push("tool_call", sig);
+          this.rememberToolStart(typeof b.id === "string" ? b.id : undefined, String(b.name), shortJson(b.input, 400));
         }
       }
       // (claude: a question is "delivered" once it is written; its reply is the next assistant text)
@@ -569,6 +744,7 @@ export class AgentRun {
         if (b.type === "tool_result") {
           const c = Array.isArray(b.content) ? b.content.map((x: { text?: string }) => x.text ?? "").join(" ") : String(b.content ?? "");
           this.push("tool_result", `${b.is_error ? "ERROR " : ""}${c.slice(0, 300)}`);
+          this.endToolCall(typeof b.tool_use_id === "string" ? b.tool_use_id : undefined, undefined, b.is_error, undefined);
           this.phase = "thinking";
         }
       }
@@ -585,6 +761,33 @@ export class AgentRun {
   }
 }
 
+// ---- the heartbeat scheduler
+
+let heartbeatTimer: NodeJS.Timeout | undefined;
+
+/** Every tick: each active run whose interval has passed gets its report; the interval is re-read from the config. */
+function heartbeatTick(): void {
+  let hb: ResolvedHeartbeat;
+  try {
+    hb = heartbeatConfig();
+  } catch {
+    return;   // (a broken config file: skip this tick; the next one reads again, and tool calls report the error)
+  }
+  if (!hb.enabled) return;
+  const now = Date.now();
+  for (const run of RUNS.values()) {
+    if (run.isFinished() || now < run.nextHeartbeatAt) continue;
+    run.emitHeartbeat(hb);
+    run.nextHeartbeatAt = now + hb.intervalMs;
+  }
+}
+
+function ensureHeartbeatLoop(): void {
+  if (heartbeatTimer) return;
+  heartbeatTimer = setInterval(heartbeatTick, HEARTBEAT_TICK_MS);
+  heartbeatTimer.unref();
+}
+
 // ---- the registry
 
 const RUNS = new Map<string, AgentRun>();
@@ -599,6 +802,7 @@ export function startRun(
   const run = new AgentRun(backend, workspace, access, prompt, opts);
   run.start();
   RUNS.set(run.id, run);
+  ensureHeartbeatLoop();
   return run;
 }
 

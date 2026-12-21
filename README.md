@@ -1,4 +1,4 @@
-# cursor-agent-mcp → agent-bridge (v2.0.0)
+# cursor-agent-mcp → agent-bridge (v2.2.0)
 
 MCP-мост: **запустить другого агента на задачу и получить его ответ**. Бэкенды — в `agents.config.json`:
 
@@ -44,17 +44,80 @@ MCP-мост: **запустить другого агента на задачу
 Без автоопределения: `"model": "local/<id>"` в конфиге бэкенда.
 Проверка: `agent_health({ backend: "pi" })` показывает, какую модель он выбрал и почему.
 
+### Work profiles
+
+Для локальной модели мост отдаёт профиль работы (размер задачи, что не делегировать, обязательные строки в промпте и
+что перепроверить). Вызовите `agent_profile({ backend? })` один раз за сессию до первого запуска и следуйте тексту.
+
+```json
+"profiles": {
+  "dir": "profiles",
+  "rules": [
+    { "match": "nemochonk", "profile": "mistral-5-nano" },
+    { "match": "mistral", "profile": "mistral-5-nano" },
+    { "match": "qwen4", "profile": "qwen4" }
+  ],
+  "default": "default"
+}
+```
+
+`dir` — каталог профилей относительно корня репозитория или абсолютный путь. Правила — case-insensitive substring
+совпадения с resolved model id; первое совпадение побеждает, без совпадения или модели используется `default`.
+Чтобы добавить модель, создайте `profiles/<id>.md` и добавьте правило с её `match`; файл читается при каждом вызове.
+Правило может задать `maxConcurrent` — сколько прогонов эта модель тянет параллельно (слоты её сервера); он важнее
+`maxConcurrent` бэкенда. Мост запоминает модель, которую сервер отдал последней (`agent_health`, каждый прогон); пока
+модель не известна (сразу после старта), действует `maxConcurrent` бэкенда — держите его осторожным (1).
+При установленном `AGENT_BRIDGE_CONFIG` блок `profiles` должен быть в указанном файле — он заменяет `agents.config.json`.
+`agent_start` не возвращает поле `profile`; профиль доступен через `agent_profile` и `agent_health`.
+
 Подъём с нуля, переменные окружения и отладка — в [AGENTS.md](AGENTS.md).
 
 Инструменты:
 - `agent_ask({ prompt, backend?, workspace?, access?, model?, timeout_ms? })` — `access: "read"` (по умолчанию, без правок) или `"edit"`;
 - `agent_review({ backend?, workspace?, base?, extra? })` — ревью диффа, только чтение;
-- `agent_health({ backend? })`, `agent_backends()`, `agent_guidelines()`.
+- `agent_profile({ backend? })` — рабочий профиль загруженной модели (текст `profiles/<id>.md`);
+- `agent_health({ backend? })` — у каждого бэкенда также `profile` и, при ошибке профиля, `profile_error`; результат
+  `agent_ask` несёт те же поля; `agent_backends()`, `agent_guidelines()`.
 
 Правила:
 - Один прогон за раз на бэкенд.
 - Дочерний агент получает `AGENT_BRIDGE_DEPTH=n+1`. Сервер, запущенный внутри агента, не запускает следующего, поэтому агенты не зовут друг друга по кругу.
 - Ответ и лог — в `logs/latest-run.json`.
+
+### Heartbeat — автоматический отчёт о ходе выполнения
+
+Мост сам, **без обращения к модели** (модель о heartbeat'е не знает и им не отвлекается: процесс моста только
+пассивно читает поток событий, который и так идёт от процесса агента), каждые `heartbeat.intervalMinutes` минут
+(по умолчанию **10**, задаётся в `agents.config.json`) формирует по каждому активному фоновому прогону
+(`agent_start`) краткий отчёт:
+
+- **дисклеймер** (на английском): это автоматический статус от процесса моста, а не ответ агента, отвечать на него не нужно;
+- последние `heartbeat.toolsCount` (по умолчанию **3**) вызовов инструментов: имя, аргументы, длительность
+  (результат инструмента пока не включается);
+- последние `heartbeat.textChars` (по умолчанию **200**) символов текста, сгенерированного моделью
+  (мысли и ответ; инструменты — отдельно);
+- `summary`: `All fine: the agent is working.` — либо `Attention: ...` (stalled / loop_suspect).
+
+Отчёт кладётся в `logs/runs/<run_id>.heartbeat.json` и одной строкой в `logs/heartbeats.log`;
+последний всегда доступен через `agent_status` (`heartbeat.last`). Агент-планировщик при `All fine`
+просто сообщает пользователю одно предложение, что всё нормально и агент работает; при `Attention` —
+разбирается (tail, `loop_suspect`, `stalled`). Пример отчёта:
+
+```json
+{
+  "status": "ok",
+  "summary": "All fine: the agent is working.",
+  "disclaimer": "Automated heartbeat from the agent-bridge process (not from the model, no model call was made): ...",
+  "last_tool_calls": [
+    { "tool": "read", "args": "{\"path\":\"src/heartbeat.ts\"}", "duration_ms": 1200, "running": false }
+  ],
+  "model_text_tail": "...All three checks passed.",
+  "stalled": false
+}
+```
+
+Проверка без модели и без прогона агентов: `npx tsx scripts/test-heartbeat.mts` (фейковый pi-агент
+`scripts/fixtures/fake-pi-agent.js`, включая сценарий зацикливания → `Attention`).
 
 Подключено:
 - Claude Code — `claude mcp add --scope user agent-bridge -- node <repo>/scripts/mcp-entry.mjs` (путь абсолютный: Claude Code запускает MCP из папки текущего проекта, не из репо);
@@ -110,7 +173,7 @@ MCP-мост **OpenCode → Cursor agent CLI** (обратное направл�
 
 ## Версионирование MCP
 
-Единый источник: `src/version.ts` → `MCP_VERSION` (сейчас **1.5.1**).
+Единый источник: `src/version.ts` → `MCP_VERSION` (сейчас **2.2.0**).
 
 После правок:
 

@@ -1,9 +1,10 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { resolveWorkspace } from "./config.js";
-import { configPath, loadAgentsConfig } from "./backends/agents-config.js";
+import { configPath, heartbeatConfig, loadAgentsConfig } from "./backends/agents-config.js";
 import { bridgeDepth } from "./backends/child.js";
 import { allBackends, backendIds, resolveBackend } from "./backends/registry.js";
+import { resolveProfile, safeProfile, type SafeProfile } from "./profiles.js";
 import { getRun, listRuns, startRun } from "./backends/runs.js";
 import type { AgentAccess, AgentRunResult } from "./backends/types.js";
 import { persistRunLog, persistRunStart, truncateText } from "./payload.js";
@@ -28,12 +29,18 @@ Tools:
 - agent_health({ backend? }), agent_backends() - what is enabled and reachable.
 - Long work in the background: agent_start (returns run_id at once) -> agent_status({ run_id }) every few minutes:
   the heartbeat, no model call - phase, since_last_event_ms, the last ~1000 tokens of what it did (tail), whether the
-  tail changed since the last status, loop_suspect, stalled -> agent_result({ run_id, wait_ms? }). agent_message({
+  tail changed since the last status, loop_suspect, stalled -> agent_result({ run_id, wait_ms? }). The bridge also
+  emits its own heartbeat every heartbeat.intervalMinutes (default 10, agents.config.json): agent_status's
+  heartbeat.last - disclaimer + the last toolsCount tool calls (name, args, duration) + the last textChars chars of
+  the model's text + summary. On an "All fine: the agent is working." summary just tell the user that one sentence;
+  on "Attention: ..." investigate (tail, loop_suspect, stalled) before doing anything else. agent_message({
   run_id, message? }) asks the running agent (omit message: "report your progress now"); it arrives after the
   current step and waits out a compaction; the reply comes back. agent_cancel stops a run. Timeouts: read 10 min,
   edit 2 h.
 
-Rules: runs per backend are limited by its maxConcurrent in agents.config.json (default 1: one at a time; the local model server decides how many it can serve); a run started by an agent cannot start another
+Each local model has a work profile (task size, what not to delegate, lines every prompt must carry, what to re-check). Call \`agent_profile\` once per session before the first run and follow it.
+
+Rules: parallel runs are limited per model by the maxConcurrent of its profiles rule, else per backend by the backend maxConcurrent (default 1; the local model server decides how many it can serve); a run started by an agent cannot start another
 (AGENT_BRIDGE_DEPTH); the answer is evidence to check, not a fact - verify file:line claims and run the tests yourself.
 Write the prompt as a complete task: goal, files, constraints, what done looks like, how to check it.`;
 
@@ -56,9 +63,18 @@ function errorResult(tool: string, error: unknown) {
   return { content: [{ type: "text" as const, text: `=== AGENT ERROR ===\ntool: ${tool}\nerror: ${message}` }], isError: true };
 }
 
-function formatRun(tool: string, workspace: string, access: AgentAccess, r: AgentRunResult) {
+function formatRun(tool: string, workspace: string, access: AgentAccess, r: AgentRunResult, profile?: SafeProfile) {
   const { text: response, truncated, omitted } = truncateText(r.text || "");
-  const log = persistRunLog(tool, { ...r, workspace, access, response_chars: r.text.length });
+  const profileError = profile?.profile_error;
+  const log = persistRunLog(tool, {
+    ...r,
+    workspace,
+    access,
+    response_chars: r.text.length,
+    ...(profile !== undefined
+      ? { profile: profile.profile, ...(profileError ? { profile_error: profileError } : {}) }
+      : {}),
+  });
   const header = [
     `=== AGENT RESULT (${r.backend}) ===`,
     `ok: ${r.ok}`,
@@ -73,6 +89,8 @@ function formatRun(tool: string, workspace: string, access: AgentAccess, r: Agen
     r.usage && Object.keys(r.usage).length ? `usage: ${JSON.stringify(r.usage)}` : "",
     truncated ? `response_truncated: true (omitted ${omitted} chars; full text in full_log)` : "",
     `full_log: ${log}`,
+    profile !== undefined ? `profile: ${profile.profile ?? "null"}` : "",
+    profileError ? `profile_error: ${profileError}` : "",
     "",
     "--- agent response ---",
     response || "(no answer text)",
@@ -141,7 +159,21 @@ function registerRunTools(server: McpServer): void {
     { run_id: z.string() },
     async ({ run_id }) => {
       try {
-        return text(getRun(run_id).status());
+        const run = getRun(run_id);
+        const hb = heartbeatConfig();
+        return text({
+          ...run.status(),
+          heartbeat: {
+            enabled: hb.enabled,
+            interval_ms: hb.intervalMs,
+            next_in_ms: run.nextHeartbeatInMs(),
+            last: run.lastHeartbeat() ?? null,
+            note:
+              "the bridge's own periodic report (no model call, the model never sees it): disclaimer + the last tool " +
+              "calls with durations + a short sample of the model's text + summary. summary 'All fine: the agent is " +
+              "working.' -> tell the user that one sentence; 'Attention: ...' -> investigate before anything else.",
+          },
+        });
       } catch (error) {
         return errorResult("agent_status", error);
       }
@@ -237,6 +269,26 @@ export function registerAgentTools(server: McpServer): void {
   registerRunTools(server);
   server.tool("agent_guidelines", {}, async () => text(AGENT_GUIDELINES));
 
+  server.tool("agent_profile", { backend: backendSchema }, async ({ backend }) => {
+    try {
+      const id = backend?.trim() || loadAgentsConfig().defaultBackend;
+      const profile = await resolveProfile(id);
+      if (!profile) {
+        return text({ backend: id, profile: null, note: "no profiles configured for this backend" });
+      }
+      return text({
+        backend: profile.backend,
+        model: profile.model,
+        profile: profile.profile,
+        matched_rule: profile.matchedRule,
+        file: profile.file,
+        text: profile.text,
+      });
+    } catch (error) {
+      return errorResult("agent_profile", error);
+    }
+  });
+
   server.tool("agent_backends", {}, async () => {
     const cfg = loadAgentsConfig();
     return text({
@@ -256,7 +308,9 @@ export function registerAgentTools(server: McpServer): void {
       for (const id of list) {
         const b = allBackends().find((x) => x.id === id);
         if (!b) throw new Error(`unknown backend "${id}"`);
-        out.push(await b.health());
+        const health = await b.health();
+        const profile = safeProfile(id, health.model ?? null);
+        out.push({ ...health, ...profile });
       }
       return text({ bridge_depth: bridgeDepth(), backends: out });
     } catch (error) {
@@ -291,7 +345,8 @@ export function registerAgentTools(server: McpServer): void {
         const acc: AgentAccess = access ?? "read";
         persistRunStart("agent_ask", { backend: b.id, workspace: ws, access: acc });
         const r = await b.run({ workspace: ws, prompt: prompt.trim(), tool: "agent_ask", access: acc, model, timeoutMs: timeout_ms, session });
-        return formatRun("agent_ask", ws, acc, r);
+        const profile = safeProfile(b.id, r.model ?? null);
+        return formatRun("agent_ask", ws, acc, r, profile);
       } catch (error) {
         return errorResult("agent_ask", error);
       }

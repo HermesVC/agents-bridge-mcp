@@ -50,6 +50,11 @@ node scripts/smoke-bridge.mjs --run-claude
 | `.env.example` | да | Шаблон `.env` с пояснениями каждой переменной |
 | `agents.local.json` (опц.) | **нет** | Альтернативный конфиг бэкендов через `AGENT_BRIDGE_CONFIG` — если бэкенду нужен абсолютный путь к бинарю именно на этой машине |
 
+- **Work profiles:** тексты моделей лежат в `profiles/`; ключ `profiles` в конфиге бэкенда задаёт каталог, правила
+  совпадения с моделью и `default`. Инструмент `agent_profile` отдаёт выбранный текст. При установленном
+  `AGENT_BRIDGE_CONFIG` блок `profiles` должен быть в указанном файле (он заменяет `agents.config.json`).
+  `agent_start` не возвращает поле `profile`; профиль доступен через `agent_profile` и `agent_health`.
+
 Правило: **никаких личных путей (`C:/Users/<имя>/...`), токенов и кредов в
 отслеживаемых файлах** — только плейсхолдеры и переменные окружения.
 Ключ Cursor (`CURSOR_API_KEY`) — только в `.env` или в хранилище `agent login`.
@@ -75,6 +80,12 @@ node scripts/smoke-bridge.mjs --run-claude
   дочернему процессу (`src/backends/child.ts`) и что MCP самого агента
   стартует с этим env.
 - **Застрявший прогон:** `STUCK-RUNBOOK.md` — пошаговый разбор.
+- **Heartbeat:** мост сам (без модели; модель о нём не знает и не отвлекается) каждые `heartbeat.intervalMinutes`
+  минут (по умолчанию 10, `agents.config.json`) пишет по активным прогонам отчёт: последние `toolsCount` вызовов
+  инструментов (имя, аргументы, длительность) + последние `textChars` символов текста модели + summary
+  (`All fine: the agent is working.` / `Attention: ...`). Файлы: `logs/runs/<run_id>.heartbeat.json` и строка на
+  прогон в `logs/heartbeats.log`; последний — в `agent_status` (`heartbeat.last`). Тест без модели и без прогонов
+  агентов: `npx tsx scripts/test-heartbeat.mts` (фейковый pi-агент `scripts/fixtures/fake-pi-agent.js`).
 - **Ручной прогон бэкенда:** `scripts/smoke-bridge.mjs`, `scripts/smoke-runs.mjs`,
   `scripts/test-pi-model.mts` (выбор модели pi-бэкенда).
 
@@ -85,7 +96,7 @@ node scripts/smoke-bridge.mjs --run-claude
 2. Новый бэкенд = `src/backends/<id>.ts` (реализация `AgentBackend`) + строка в
    `src/backends/registry.ts` + запись в `agents.config.json`.
 3. Один прогон на бэкенд за раз — не ослаблять без причины (`maxConcurrent` в
-   конфиге — единственное исключение, осознанное).
+   конфиге — единственное исключение, осознанное; для модели — `maxConcurrent` её правила в `profiles.rules`).
 4. После изменений `src/`: `npm run build`, затем reload MCP у клиентов
    (у Pi — перезапуск `pi` после правок `mcp.json`).
 5. Не коммитировать: `.env`, `logs/`, `dist/`, `node_modules/`, любые

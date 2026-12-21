@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { backendConfig, type BackendConfig } from "./agents-config.js";
+import { noteModel } from "./child.js";
 
 /**
  * Which model the pi backend runs with. A config `model` of "auto" asks the model server
@@ -35,6 +36,13 @@ interface PiModelsRegistry {
 const SERVER_TIMEOUT_MS = 3000;
 
 export async function resolvePiModel(override?: string): Promise<PiModelResolution> {
+  const resolved = await resolveUnnoted(override);
+  // The server's own model (not a per-call override) sets the per-model run limit of the backend.
+  if (resolved.source !== "override") noteModel("pi", resolved.model);
+  return resolved;
+}
+
+async function resolveUnnoted(override?: string): Promise<PiModelResolution> {
   try {
     const cfg = backendConfig("pi") as BackendConfig & PiModelConfig;   // (read on every call: the file may change under us)
     const serverUrl = (cfg.serverUrl ?? "").trim() || "http://127.0.0.1:8095/v1";

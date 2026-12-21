@@ -1,6 +1,6 @@
 import { execa } from "execa";
 import { execFileSync } from "node:child_process";
-import { backendConfig } from "./agents-config.js";
+import { backendConfig, modelMaxConcurrent } from "./agents-config.js";
 
 /** How deep in a chain of agents this process is: 0 for a server a person's client started. */
 export function bridgeDepth(): number {
@@ -20,15 +20,28 @@ export class NestedRunError extends Error {
 
 export class BackendBusyError extends Error {
   constructor(id: string, running: number, limit: number) {
-    super(`${id}: ${running} run(s) already in progress, the limit is ${limit} (maxConcurrent in agents.config.json).`);
+    super(`${id}: ${running} run(s) already in progress, the limit is ${limit} (maxConcurrent of the model's profiles rule, else of the backend, in agents.config.json).`);
     this.name = "BackendBusyError";
   }
 }
 
 const running = new Map<string, number>();
+/** The model each backend's server last resolved to: one server serves one model, so its limit is that model's. */
+const lastModel = new Map<string, string>();
 
-/** The backend's maxConcurrent from agents.config.json, re-read on every call (the file can change while running). */
+/** Remember the model a backend's server resolved to (health, every run), for the per-model run limit. */
+export function noteModel(id: string, model: string | undefined): void {
+  if (model) lastModel.set(id, model);
+}
+
+/**
+ * The run limit, re-read on every call (the file can change while running): the maxConcurrent of the profiles
+ * rule matching the last resolved model when it sets one, else the backend's maxConcurrent. Before any model is
+ * known (a fresh server) the backend's value applies, so keep that one conservative.
+ */
 export function maxConcurrent(id: string): number {
+  const perModel = modelMaxConcurrent(id, lastModel.get(id));
+  if (perModel !== undefined) return perModel;
   const value = backendConfig(id).maxConcurrent;
   return typeof value === "number" && Number.isFinite(value) && value >= 1 ? Math.floor(value) : 1;
 }
