@@ -11,6 +11,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "agent-bridge-hb-"));
 const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "agent-bridge-ws-"));
 const cfgFile = path.join(tmp, "agents.config.json");
 process.env.AGENT_BRIDGE_CONFIG = cfgFile;
+process.env.AGENT_BRIDGE_USAGE_DIR = path.join(tmp, "usage");   // (keep the new ledger out of the repository)
 process.env.FAKE_PI_LINGER_MS = "60000";   // (the fake stays alive until the test cancels it)
 
 const fixture = path.join(root, "scripts", "fixtures", "fake-pi-agent.js");
@@ -31,6 +32,7 @@ const writeCfg = (heartbeat: unknown) =>
 // (env first: the modules read process.env when they load)
 const { heartbeatConfig } = await import("../src/backends/agents-config.js");
 const { startRun } = await import("../src/backends/runs.js");
+const { closeUsageDatabase } = await import("../src/usage.js");
 const LOG_DIR = path.join(root, "src", "logs", "runs");   // (runs.ts under tsx resolves its logs beside src/)
 const HB_LOG = path.join(root, "src", "logs", "heartbeats.log");
 
@@ -114,6 +116,7 @@ try {
   // (cancel kills the fake agent via a setTimeout; rmSync's retryDelay blocks the event loop, so give the
   //  kill a moment to land before removing the workspace the fake agent had as its cwd)
   await new Promise((r) => setTimeout(r, 1500));
+  closeUsageDatabase();
   fs.rmSync(hbFile, { force: true });
   if (fs.existsSync(HB_LOG)) {
     fs.writeFileSync(HB_LOG, fs.readFileSync(HB_LOG, "utf8").slice(0, hbLogBefore));   // (take the test lines back out)

@@ -35,6 +35,31 @@ interface ClaudeJson {
   total_cost_usd?: number;
   num_turns?: number;
   usage?: Record<string, unknown>;
+  modelUsage?: Record<string, unknown>;
+}
+
+/**
+ * Prefer an explicitly supplied model, then the configured one, then the model that did the work: modelUsage also
+ * lists Claude Code's helper calls (a small model), so the key with the most output tokens wins over the first key.
+ */
+export function resolveClaudeModel(
+  requestedModel: string | undefined,
+  configuredModel: string | undefined,
+  modelUsage: Record<string, unknown> | undefined,
+): string | undefined {
+  const explicit = requestedModel?.trim() || configuredModel?.trim();
+  if (explicit) return explicit;
+  let best: string | undefined;
+  let bestOutput = -1;
+  for (const [key, value] of Object.entries(modelUsage ?? {})) {
+    const output = (value as { outputTokens?: unknown } | null)?.outputTokens;
+    const tokens = typeof output === "number" && Number.isFinite(output) ? output : 0;
+    if (tokens > bestOutput) {
+      best = key;
+      bestOutput = tokens;
+    }
+  }
+  return best;
 }
 
 function parse(stdout: string): ClaudeJson | null {
@@ -80,7 +105,7 @@ export const claudeBackend: AgentBackend = {
         ? undefined
         : r.error ?? (j ? `claude: ${(j.is_error && j.result?.trim()) || j.subtype || "error"}` : "claude: no JSON result on stdout"),
       sessionId: options.session?.trim() ? j?.session_id || fresh || options.session.trim() : undefined,
-      model: options.model?.trim() || cfg.model?.trim() || undefined,
+      model: resolveClaudeModel(options.model, cfg.model, j?.modelUsage),
       usage,
       stderrTail: ok ? undefined : tail(r.stderr || r.stdout),
     };

@@ -82,7 +82,11 @@ function parse(stdout: string): { text: string; sessionId?: string; usage: Recor
       const ctx = num("input") + num("cacheRead") + num("cacheWrite");
       usage.calls = (usage.calls ?? 0) + 1;
       usage.context_peak = Math.max(usage.context_peak ?? 0, ctx);
+      usage.input = (usage.input ?? 0) + num("input");
+      usage.cacheRead = (usage.cacheRead ?? 0) + num("cacheRead");
+      usage.cacheWrite = (usage.cacheWrite ?? 0) + num("cacheWrite");
       usage.output = (usage.output ?? 0) + num("output");
+      // Keep the old aggregate for existing result logs; the usage ledger maps the raw fields separately.
       usage.prompt_processed_sum = (usage.prompt_processed_sum ?? 0) + ctx;
       if (rec.message.stopReason === "error") error = rec.message.errorMessage || "the model's stream ended in an error";
     }

@@ -1,0 +1,703 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent usage dashboard</title>
+<style>
+:root {
+  --surface: #ffffff;
+  --text: #191919;
+  --muted: #666666;
+  --grid: #e5e5e5;
+  --axis: #d4d4d4;
+  --control: #f5f5f5;
+  --other-series: #666666;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --surface: #191919;
+    --text: #efefef;
+    --muted: #9c9c9c;
+    --grid: #383838;
+    --axis: #484848;
+    --control: #252525;
+    --other-series: #9c9c9c;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --surface: #191919;
+  --text: #efefef;
+  --muted: #9c9c9c;
+  --grid: #383838;
+  --axis: #484848;
+  --control: #252525;
+  --other-series: #9c9c9c;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0;
+  padding: 20px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+header, .filters, .chart-heading, .chart-title-row { display: flex; align-items: center; gap: 10px; }
+header { justify-content: space-between; margin-bottom: 16px; }
+h1, h2, h3, p { margin-top: 0; }
+h1 { margin-bottom: 0; font-size: 24px; }
+h2 { margin-bottom: 12px; font-size: 18px; }
+h3 { margin-bottom: 0; font-size: 15px; }
+button, input, select {
+  font: inherit;
+  color: var(--text);
+  background: var(--control);
+  border: 1px solid var(--axis);
+  border-radius: 5px;
+  padding: 6px 8px;
+}
+button { cursor: pointer; }
+button:hover { border-color: var(--muted); }
+.filters { flex-wrap: wrap; margin-bottom: 16px; padding: 12px; border: 1px solid var(--grid); border-radius: 8px; }
+.filters label { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 13px; }
+.filters input, .filters select { min-width: 120px; }
+.presets { display: flex; gap: 5px; }
+.presets button[aria-pressed="true"] { border-color: var(--text); }
+.card { border: 1px solid var(--grid); border-radius: 8px; padding: 14px; margin-bottom: 16px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 10px; margin-bottom: 16px; }
+.tile { border: 1px solid var(--grid); border-radius: 8px; padding: 14px; }
+.tile .number { display: block; font-size: 28px; line-height: 1.15; font-weight: 700; }
+.tile .label { display: block; margin-top: 5px; color: var(--muted); font-size: 12px; }
+.chart-block + .chart-block { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--grid); }
+.chart-heading { justify-content: space-between; margin-bottom: 8px; }
+.table-toggle { padding: 3px 7px; font-size: 12px; }
+.chart { overflow-x: auto; min-height: 80px; }
+.chart svg { display: block; width: 100%; height: auto; }
+.chart text { font-family: inherit; font-size: 11px; }
+.chart .grid { stroke: var(--grid); stroke-width: 1; }
+.chart .axis { stroke: var(--axis); stroke-width: 1; }
+.chart .crosshair { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; pointer-events: none; }
+.chart .series { fill: none; stroke-width: 2; pointer-events: none; }
+.chart .hit, .chart .day-hit, .chart .point-hit { pointer-events: all; }
+.chart .point-hit, .chart .day-hit { cursor: crosshair; }
+.legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 8px; color: var(--muted); font-size: 12px; }
+.legend span { display: inline-flex; align-items: center; gap: 5px; }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+.data-table { overflow-x: auto; margin-top: 10px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { padding: 7px 8px; text-align: right; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--muted); font-weight: 600; }
+th button { padding: 0; border: 0; background: transparent; color: inherit; font-weight: inherit; }
+tbody tr[data-session] { cursor: pointer; }
+tbody tr[data-session]:hover { background: var(--control); }
+tbody tr[data-session].selected { background: var(--control); outline: 1px solid var(--axis); outline-offset: -1px; }
+#runsSection { margin-top: 18px; }
+.compact-table th, .compact-table td { text-align: left; }
+th.models, td.models { text-align: left; white-space: normal; min-width: 140px; }
+.empty, .no-data, .error { color: var(--muted); padding: 18px 4px; }
+.error { color: var(--text); }
+#tooltip {
+  position: fixed;
+  z-index: 10;
+  max-width: 340px;
+  padding: 7px 9px;
+  border: 1px solid var(--axis);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 2px 10px #0003;
+  font-size: 12px;
+  white-space: pre-line;
+  pointer-events: none;
+}
+@media (max-width: 650px) {
+  body { padding: 10px; }
+  .filters label { width: 100%; justify-content: space-between; }
+  .tile .number { font-size: 23px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>Agent usage</h1>
+  <button id="themeToggle" type="button">Theme</button>
+</header>
+<form id="filters" class="filters" onsubmit="return false">
+  <div class="presets" aria-label="Date presets">
+    <button type="button" data-preset="7">7 days</button>
+    <button type="button" data-preset="30">30 days</button>
+    <button type="button" data-preset="90">90 days</button>
+  </div>
+  <label>From <input id="fromFilter" type="date"></label>
+  <label>To <input id="toFilter" type="date"></label>
+  <label>Backend
+    <select id="backendFilter">
+      <option value="">All</option>
+      <option value="pi">pi</option>
+      <option value="claude">claude</option>
+    </select>
+  </label>
+  <label>Model <select id="modelFilter"><option value="">All models</option></select></label>
+</form>
+<p id="error" class="error" hidden></p>
+<p id="empty" class="empty" hidden>No runs in this range. Choose another date range or filter.</p>
+<section id="stats" class="stats" aria-label="Usage totals"></section>
+<section id="tokensSection" class="card">
+  <h2>Tokens per day</h2>
+  <div class="chart-block">
+    <div class="chart-heading"><h3>Processed tokens</h3><button class="table-toggle" type="button" data-target="processedTable">table</button></div>
+    <div id="processedChart" class="chart"></div>
+    <div id="processedTable" class="data-table" hidden></div>
+  </div>
+  <div class="chart-block">
+    <div class="chart-heading"><h3>Generated tokens</h3><button class="table-toggle" type="button" data-target="generatedTable">table</button></div>
+    <div id="generatedChart" class="chart"></div>
+    <div id="generatedTable" class="data-table" hidden></div>
+  </div>
+</section>
+<section id="speedSection" class="card">
+  <h2>Speed over time</h2>
+  <p id="speedEmpty" class="no-data" hidden>No timed calls in this range.</p>
+  <div class="chart-block">
+    <div class="chart-heading"><h3>Generation tok/s</h3><button class="table-toggle" type="button" data-target="generationSpeedTable">table</button></div>
+    <div id="generationSpeedChart" class="chart"></div>
+    <div id="generationSpeedTable" class="data-table" hidden></div>
+  </div>
+  <div class="chart-block">
+    <div class="chart-heading"><h3>Prefill tok/s</h3><button class="table-toggle" type="button" data-target="prefillSpeedTable">table</button></div>
+    <div id="prefillSpeedChart" class="chart"></div>
+    <div id="prefillSpeedTable" class="data-table" hidden></div>
+  </div>
+</section>
+<section id="sessionsSection" class="card">
+  <h2>Sessions</h2>
+  <div id="sessionsTable" class="data-table"></div>
+  <div id="runsSection" class="chart-block" hidden>
+    <h3 id="runsTitle">Runs in session</h3>
+    <div id="runsTable" class="data-table"></div>
+  </div>
+</section>
+<section id="weeksSection" class="card">
+  <h2>Weeks</h2>
+  <div id="weeksTable" class="data-table"></div>
+</section>
+<div id="tooltip" role="tooltip" hidden></div>
+<script type="module">
+import { assignSeriesColors, barWidth, formatCost, formatNumber as format, formatSpeed as formatRate, formatTimestamp, niceTicks } from "/lib.mjs";
+(() => {
+  "use strict";
+  const byId = (id) => document.getElementById(id);
+  const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
+  })[character]);
+  const pad = (value) => String(value).padStart(2, "0");
+  const todayKey = () => {
+    const date = new Date();
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  };
+  const addDays = (key, amount) => {
+    const date = new Date(`${key}T00:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + amount);
+    return date.toISOString().slice(0, 10);
+  };
+  const dayKeys = (from, to) => {
+    const result = [];
+    for (let key = from; key <= to; key = addDays(key, 1)) result.push(key);
+    return result;
+  };
+  const initial = new URLSearchParams(location.search);
+  const initialDays = Number(initial.get("days")) || 30;
+  const initialTo = initial.get("to") || todayKey();
+  const state = {
+    from: initial.get("from") || addDays(initialTo, -(initialDays - 1)),
+    to: initialTo,
+    backend: initial.get("backend") || "",
+    model: initial.get("model") || "",
+    session: initial.get("session") || "",
+    sessionSort: { key: "last_at", direction: "desc" }
+  };
+  let data = null;
+  let loadSerial = 0;
+
+  function currentTheme() {
+    const selected = document.documentElement.dataset.theme;
+    if (selected === "light" || selected === "dark") return selected;
+    return matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  }
+  function updateThemeButton() {
+    byId("themeToggle").textContent = currentTheme() === "dark" ? "Light theme" : "Dark theme";
+  }
+  function syncUrl() {
+    const query = new URLSearchParams();
+    query.set("from", state.from);
+    query.set("to", state.to);
+    if (state.backend) query.set("backend", state.backend);
+    if (state.model) query.set("model", state.model);
+    if (state.session) query.set("session", state.session);
+    history.replaceState(null, "", `${location.pathname}?${query.toString()}`);
+  }
+  function setControls() {
+    byId("fromFilter").value = state.from;
+    byId("toFilter").value = state.to;
+    byId("backendFilter").value = state.backend;
+    document.querySelectorAll("[data-preset]").forEach((button) => {
+      const days = Number(button.dataset.preset);
+      button.setAttribute("aria-pressed", String(state.to === todayKey() && state.from === addDays(state.to, -(days - 1))));
+    });
+  }
+  function populateModels(models) {
+    const select = byId("modelFilter");
+    const options = [...models];
+    select.innerHTML = `<option value="">All models</option>${options.map((model) => `<option value="${escapeHtml(model)}">${escapeHtml(model)}</option>`).join("")}`;
+    select.value = options.includes(state.model) ? state.model : "";
+  }
+  async function report(groupBy, options = {}) {
+    const query = new URLSearchParams({ group_by: groupBy, from: state.from, to: state.to });
+    const backend = options.backend === undefined ? state.backend : options.backend;
+    const model = options.model === undefined ? state.model : options.model;
+    if (backend) query.set("backend", backend);
+    if (model) query.set("model", model);
+    if (options.callerSession) query.set("caller_session", options.callerSession);
+    if (options.excludeModel) options.excludeModel.forEach((modelName) => query.append("exclude_model", modelName));
+    query.set("limit", String(options.limit ?? 1000));
+    const response = await fetch(`/api/usage?${query.toString()}`);
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.error || `Request failed (${response.status})`);
+    return body;
+  }
+  function showTooltip(event, text) {
+    const tooltip = byId("tooltip");
+    tooltip.textContent = text;
+    tooltip.hidden = false;
+    const left = Math.min(event.clientX + 14, window.innerWidth - 350);
+    const top = Math.min(event.clientY + 14, window.innerHeight - 120);
+    tooltip.style.left = `${Math.max(4, left)}px`;
+    tooltip.style.top = `${Math.max(4, top)}px`;
+  }
+  function hideTooltip() { byId("tooltip").hidden = true; }
+  function tableMarkup(headers, rows, compact = false) {
+    return `<table${compact ? " class=\"compact-table\"" : ""}><thead><tr>${headers.map((header) => `<th>${escapeHtml(header)}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr>${row.map((cell) => `<td>${escapeHtml(cell)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+  }
+  function roundedTop(x, y, width, height) {
+    const radius = Math.max(0, Math.min(2, height / 2, width / 2));
+    const n = (value) => Number(value.toFixed(2));
+    return `M${n(x)},${n(y + height)}V${n(y + radius)}Q${n(x)},${n(y)} ${n(x + radius)},${n(y)}H${n(x + width - radius)}Q${n(x + width)},${n(y)} ${n(x + width)},${n(y + radius)}V${n(y + height)}Z`;
+  }
+  function legend(series) {
+    if (series.length < 2) return "";
+    return `<div class="legend">${series.map((item) => `<span><i class="swatch" style="background:${item.color}"></i>${escapeHtml(item.name)}</span>`).join("")}</div>`;
+  }
+  function renderBars(container, table, days, series, field, label) {
+    const margin = { left: 58, right: 14, top: 18, bottom: 36 };
+    const width = Math.max(900, margin.left + margin.right + days.length * 24);
+    const height = 220;
+    const plotWidth = width - margin.left - margin.right;
+    const plotHeight = height - margin.top - margin.bottom;
+    const baseline = margin.top + plotHeight;
+    const band = plotWidth / Math.max(1, days.length);
+    const barSize = barWidth(band);
+    const barGap = band - barSize;
+    const maximum = Math.max(1, ...days.map((_, dayIndex) => series.reduce((sum, item) => sum + (item.values[dayIndex] || 0), 0)));
+    const ticks = niceTicks(maximum, { integer: true });
+    const axisMaximum = ticks[ticks.length - 1] || 1;
+    const stackGapAllowance = series.length > 1 ? 2 * (series.length - 1) : 0;
+    const scaleHeight = Math.max(1, plotHeight - stackGapAllowance);
+    let svg = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(label)} per day">`;
+    for (const value of [...ticks].reverse()) {
+      const y = baseline - value / axisMaximum * plotHeight;
+      svg += `<line class="grid" x1="${margin.left}" y1="${y}" x2="${width - margin.right}" y2="${y}"></line><text x="${margin.left - 7}" y="${y + 4}" text-anchor="end" fill="var(--muted)">${escapeHtml(format(value))}</text>`;
+    }
+    svg += `<line class="axis" x1="${margin.left}" y1="${baseline}" x2="${width - margin.right}" y2="${baseline}"></line>`;
+    const labelEvery = Math.max(1, Math.ceil(days.length / 10));
+    days.forEach((day, dayIndex) => {
+      const x = margin.left + dayIndex * band + barGap / 2;
+      let cursor = baseline;
+      let hasSegment = false;
+      series.forEach((item) => {
+        const value = item.values[dayIndex] || 0;
+        if (value <= 0) return;
+        const segmentHeight = Math.max(1, value / axisMaximum * scaleHeight);
+        const gap = hasSegment ? 2 : 0;
+        const y = cursor - gap - segmentHeight;
+        const tip = `${day}\nBackend: ${item.name}\n${label}: ${format(value)}`;
+        svg += `<path d="${roundedTop(x, y, barSize, segmentHeight)}" fill="${item.color}"></path>`;
+        svg += `<rect class="hit" x="${x - 4}" y="${Math.max(margin.top, y - 4)}" width="${barSize + 8}" height="${Math.max(12, segmentHeight + 8)}" fill="transparent" data-tip="${escapeHtml(tip)}"></rect>`;
+        cursor = y;
+        hasSegment = true;
+      });
+      if (dayIndex % labelEvery === 0 || dayIndex === days.length - 1) {
+        svg += `<text x="${margin.left + dayIndex * band + band / 2}" y="${height - 12}" text-anchor="middle" fill="var(--muted)">${escapeHtml(day.slice(5))}</text>`;
+      }
+    });
+    svg += "</svg>";
+    container.innerHTML = svg + legend(series);
+    container.querySelectorAll(".hit").forEach((hit) => {
+      hit.addEventListener("mouseenter", (event) => showTooltip(event, hit.dataset.tip));
+      hit.addEventListener("mousemove", (event) => showTooltip(event, hit.dataset.tip));
+      hit.addEventListener("mouseleave", hideTooltip);
+    });
+    const rows = days.flatMap((day, dayIndex) => series.flatMap((item) => {
+      const value = item.values[dayIndex];
+      return value === null || value === undefined || !Number.isFinite(Number(value)) ? [] : [[day, item.name, format(value)]];
+    }));
+    table.innerHTML = tableMarkup(["Date", "Series", "Value"], rows, true);
+  }
+  function renderSpeed(container, table, days, series, field, label) {
+    const hasValue = (value) => value !== null && value !== undefined && Number.isFinite(Number(value));
+    const values = series.flatMap((item) => item.values).filter(hasValue).map(Number);
+    if (!values.length) {
+      container.innerHTML = `<p class="no-data">No timed calls in this range.</p>`;
+      table.innerHTML = tableMarkup(["Date", "Series", "Value"], [], true);
+      return;
+    }
+    const width = Math.max(900, days.length * 16);
+    const height = 240;
+    const margin = { left: 58, right: 14, top: 18, bottom: 36 };
+    const plotWidth = width - margin.left - margin.right;
+    const plotHeight = height - margin.top - margin.bottom;
+    const baseline = margin.top + plotHeight;
+    const band = plotWidth / Math.max(1, days.length);
+    const ticks = niceTicks(Math.max(...values), { speed: true });
+    const axisMaximum = ticks[ticks.length - 1] || 1;
+    const xFor = (index) => margin.left + (index + 0.5) * band;
+    const yFor = (value) => baseline - value / axisMaximum * plotHeight;
+    let svg = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(label)} over time">`;
+    for (const value of [...ticks].reverse()) {
+      const y = baseline - value / axisMaximum * plotHeight;
+      svg += `<line class="grid" x1="${margin.left}" y1="${y}" x2="${width - margin.right}" y2="${y}"></line><text x="${margin.left - 7}" y="${y + 4}" text-anchor="end" fill="var(--muted)">${escapeHtml(formatRate(value))}</text>`;
+    }
+    svg += `<line class="axis" x1="${margin.left}" y1="${baseline}" x2="${width - margin.right}" y2="${baseline}"></line><line class="crosshair" x1="0" y1="${margin.top}" x2="0" y2="${baseline}" visibility="hidden"></line>`;
+    const labelEvery = Math.max(1, Math.ceil(days.length / 10));
+    days.forEach((day, index) => {
+      if (index % labelEvery === 0 || index === days.length - 1) svg += `<text x="${xFor(index)}" y="${height - 12}" text-anchor="middle" fill="var(--muted)">${escapeHtml(day.slice(5))}</text>`;
+      svg += `<rect class="day-hit" data-day="${escapeHtml(day)}" x="${margin.left + index * band}" y="${margin.top}" width="${band}" height="${plotHeight}" fill="transparent"></rect>`;
+    });
+    const lastPoints = series.map((item) => {
+      let lastIndex = -1;
+      item.values.forEach((value, index) => { if (hasValue(value)) lastIndex = index; });
+      return lastIndex >= 0 ? { item, index: lastIndex, value: Number(item.values[lastIndex]) } : null;
+    }).filter(Boolean);
+    const labelLayouts = lastPoints.map((point) => {
+      const textWidth = Math.max(42, point.item.name.length * 6.5);
+      const rightX = xFor(point.index) + 8;
+      const rightFits = rightX + textWidth <= width - margin.right;
+      const x = rightFits ? rightX : xFor(point.index) - 8;
+      const left = rightFits ? x : x - textWidth;
+      return { ...point, x, left, width: textWidth, y: yFor(point.value) + 4, anchor: rightFits ? "start" : "end" };
+    });
+    series.forEach((item) => {
+      let path = "";
+      item.values.forEach((value, index) => {
+        if (!hasValue(value)) return;
+        // Missing days are skipped, so the line remains connected across gaps.
+        path += `${path ? "L" : "M"}${Number(xFor(index).toFixed(2))},${Number(yFor(value).toFixed(2))}`;
+      });
+      svg += `<path class="series" d="${path}" stroke="${item.color}"></path>`;
+      item.values.forEach((value, index) => {
+        if (!hasValue(value)) return;
+        svg += `<circle class="point-hit" cx="${xFor(index)}" cy="${yFor(value)}" r="4.5" fill="${item.color}" stroke="transparent" stroke-width="12" data-day="${escapeHtml(days[index])}"></circle>`;
+      });
+    });
+    for (const label of labelLayouts) {
+      svg += `<text class="direct-label" x="${label.x}" y="${label.y}" text-anchor="${label.anchor}" fill="var(--text)" opacity="0" pointer-events="none">${escapeHtml(label.item.name)}</text>`;
+    }
+    svg += "</svg>";
+    container.innerHTML = svg;
+    const directLabels = [...container.querySelectorAll(".direct-label")];
+    try {
+      const boxes = directLabels.map((node) => ({ node, box: node.getBBox() }));
+      const outside = boxes.some(({ box }) => box.x < 0 || box.y < 0 || box.x + box.width > width || box.y + box.height > height);
+      const overlaps = boxes.some((label, index) => boxes.slice(index + 1).some((other) =>
+        label.box.x < other.box.x + other.box.width && label.box.x + label.box.width > other.box.x
+        && label.box.y < other.box.y + other.box.height && label.box.y + label.box.height > other.box.y));
+      if (outside || overlaps) {
+        for (const { node } of boxes) node.remove();
+        container.insertAdjacentHTML("beforeend", legend(series));
+      } else {
+        for (const { node } of boxes) node.setAttribute("opacity", "1");
+      }
+    } catch {
+      // If SVG measurement is unavailable, the legend is the safe non-overlapping alternative.
+      for (const node of directLabels) node.remove();
+      container.insertAdjacentHTML("beforeend", legend(series));
+    }
+    const crosshair = container.querySelector(".crosshair");
+    const nearest = (item, index) => {
+      for (let cursor = index; cursor >= 0; cursor--) {
+        if (hasValue(item.values[cursor])) return { index: cursor, value: Number(item.values[cursor]) };
+      }
+      return null;
+    };
+    const showDay = (event, day) => {
+      const index = days.indexOf(day);
+      if (index < 0) return;
+      const x = xFor(index);
+      crosshair.setAttribute("x1", x);
+      crosshair.setAttribute("x2", x);
+      crosshair.setAttribute("visibility", "visible");
+      const lines = series.map((item) => {
+        const point = nearest(item, index);
+        return point ? `${item.name}: ${formatRate(point.value)} (${days[point.index]})` : `${item.name}: —`;
+      });
+      showTooltip(event, `${day}\n${lines.join("\n")}`);
+    };
+    const hideDay = () => { crosshair.setAttribute("visibility", "hidden"); hideTooltip(); };
+    container.querySelectorAll(".day-hit").forEach((hit) => {
+      const show = (event) => showDay(event, hit.dataset.day);
+      hit.addEventListener("mouseenter", show);
+      hit.addEventListener("mousemove", show);
+      hit.addEventListener("mouseleave", hideDay);
+    });
+    container.querySelectorAll(".point-hit").forEach((point) => {
+      const show = (event) => showDay(event, point.dataset.day);
+      point.addEventListener("mouseenter", show);
+      point.addEventListener("mousemove", show);
+      point.addEventListener("mouseleave", hideDay);
+    });
+    const rows = days.flatMap((day, dayIndex) => series.flatMap((item) => {
+      const value = item.values[dayIndex];
+      return hasValue(value) ? [[day, item.name, formatRate(value)]] : [];
+    }));
+    table.innerHTML = tableMarkup(["Date", "Series", "Value"], rows, true);
+  }
+  function renderStats(total) {
+    const tiles = [
+      [format(total.processed), "Tokens processed"],
+      [format(total.output), "Tokens generated"],
+      [format(total.runs), "Runs"],
+      [formatRate(total.gen_tok_s), "Average generation speed (tok/s, timed calls)"]
+    ];
+    if (total.cost_usd !== null && total.cost_usd > 0) tiles.push([formatCost(total.cost_usd), "Cost USD"]);
+    byId("stats").innerHTML = tiles.map(([value, label]) => `<div class="tile"><span class="number">${escapeHtml(value)}</span><span class="label">${escapeHtml(label)}</span></div>`).join("");
+  }
+  function renderTokens() {
+    const days = dayKeys(state.from, state.to);
+    const backends = state.backend ? [state.backend] : ["pi", "claude"];
+    const theme = currentTheme();
+    const colored = assignSeriesColors(backends.map((backend) => ({
+      name: backend,
+      generated: data.backendDays[backend]?.total.output ?? 0,
+    })), theme, { backends: true });
+    const makeSeries = (field) => colored.map((item) => ({
+      ...item,
+      values: days.map((day) => data.backendDays[item.name]?.rows.find((row) => row.key === day)?.[field] ?? null),
+    }));
+    renderBars(byId("processedChart"), byId("processedTable"), days, makeSeries("processed"), "processed", "Processed tokens");
+    renderBars(byId("generatedChart"), byId("generatedTable"), days, makeSeries("output"), "output", "Generated tokens");
+  }
+  function renderSpeeds() {
+    const days = dayKeys(state.from, state.to);
+    const theme = currentTheme();
+    const colorRows = state.model ? data.modelRows.filter((row) => row.key === state.model) : data.modelRows;
+    const colors = new Map(assignSeriesColors(colorRows.map((row) => ({ name: row.key, generated: row.output })), theme)
+      .map((item) => [item.name, item.color]));
+    const makeSeries = (field) => data.speedReports.map(([name, report]) => ({
+      name,
+      color: colors.get(name) ?? "var(--other-series)",
+      values: days.map((day) => report.rows.find((row) => row.key === day)?.[field] ?? null),
+    }));
+    const generation = makeSeries("gen_tok_s");
+    const prefill = makeSeries("prefill_tok_s");
+    // One message for the whole section instead of two empty chart blocks.
+    const timed = [...generation, ...prefill].some((item) => item.values.some((value) => Number.isFinite(value)));
+    byId("speedEmpty").hidden = timed;
+    document.querySelectorAll("#speedSection .chart-block").forEach((block) => { block.hidden = !timed; });
+    if (!timed) return;
+    renderSpeed(byId("generationSpeedChart"), byId("generationSpeedTable"), days, generation, "gen_tok_s", "Generation tok/s");
+    renderSpeed(byId("prefillSpeedChart"), byId("prefillSpeedTable"), days, prefill, "prefill_tok_s", "Prefill tok/s");
+  }
+  function compareSessions(a, b) {
+    const { key, direction } = state.sessionSort;
+    const value = (row) => key === "models" ? (row.models || []).join(",") : row[key];
+    const left = value(a);
+    const right = value(b);
+    if (left === right) return a.key.localeCompare(b.key);
+    if (left === null || left === undefined) return 1;
+    if (right === null || right === undefined) return -1;
+    const result = typeof left === "number" && typeof right === "number" ? left - right : String(left).localeCompare(String(right));
+    return direction === "asc" ? result : -result;
+  }
+  function renderSessions(report) {
+    const headers = [
+      ["key", "Session"], ["first_at", "First"], ["last_at", "Last"], ["runs", "Runs"],
+      ["models", "Models"], ["processed", "Processed"], ["output", "Generated"],
+      ["gen_tok_s", "Gen tok/s"], ["cost_usd", "Cost"]
+    ];
+    const rows = [...report.rows].sort(compareSessions);
+    const head = headers.map(([key, label]) => {
+      const arrow = state.sessionSort.key === key ? (state.sessionSort.direction === "asc" ? " ▲" : " ▼") : "";
+      return `<th${key === "models" ? " class=\"models\"" : ""}><button type="button" data-sort-key="${key}">${escapeHtml(label)}${arrow}</button></th>`;
+    }).join("");
+    const body = rows.map((row) => `<tr data-session="${escapeHtml(row.key)}" tabindex="0" class="${state.session === row.key ? "selected" : ""}" aria-selected="${state.session === row.key}"><td>${escapeHtml(row.key)}</td><td>${escapeHtml(formatTimestamp(row.first_at))}</td><td>${escapeHtml(formatTimestamp(row.last_at))}</td><td>${escapeHtml(format(row.runs))}</td><td class="models">${escapeHtml((row.models || []).map((model) => model ?? "unknown").join(", "))}</td><td>${escapeHtml(format(row.processed))}</td><td>${escapeHtml(format(row.output))}</td><td>${escapeHtml(formatRate(row.gen_tok_s))}</td><td>${escapeHtml(formatCost(row.cost_usd))}</td></tr>`).join("");
+    byId("sessionsTable").innerHTML = `<table><thead><tr>${head}</tr></thead><tbody>${body || `<tr><td colspan="9">No sessions in this range</td></tr>`}</tbody></table>`;
+  }
+  function renderRuns(report) {
+    byId("runsSection").hidden = !state.session;
+    byId("runsTitle").textContent = state.session ? `Runs in ${state.session}` : "Runs in session";
+    if (!state.session) return;
+    const rows = report.rows.map((row) => [row.key, format(row.calls), format(row.processed), format(row.output), formatRate(row.gen_tok_s), formatCost(row.cost_usd)]);
+    byId("runsTable").innerHTML = tableMarkup(["Run", "Calls", "Processed", "Generated", "Gen tok/s", "Cost"], rows);
+  }
+  function renderWeeks(report) {
+    const rows = report.rows.map((row) => [row.key, format(row.runs), format(row.calls), format(row.processed), format(row.output), formatRate(row.gen_tok_s), formatCost(row.cost_usd)]);
+    byId("weeksTable").innerHTML = tableMarkup(["Week", "Runs", "Calls", "Processed", "Generated", "Gen tok/s", "Cost"], rows);
+  }
+  function render() {
+    if (!data) return;
+    updateThemeButton();
+    const hasRuns = data.day.total.runs > 0;
+    byId("empty").hidden = hasRuns;
+    byId("stats").hidden = !hasRuns;
+    for (const id of ["tokensSection", "speedSection", "sessionsSection", "weeksSection"]) byId(id).hidden = !hasRuns;
+    if (!hasRuns) {
+      byId("stats").innerHTML = "";
+      for (const id of ["processedChart", "generatedChart", "generationSpeedChart", "prefillSpeedChart", "processedTable", "generatedTable", "generationSpeedTable", "prefillSpeedTable", "sessionsTable", "weeksTable", "runsTable"]) byId(id).innerHTML = "";
+      byId("runsSection").hidden = true;
+      return;
+    }
+    renderStats(data.day.total);
+    renderTokens();
+    renderSpeeds();
+    renderSessions(data.sessions);
+    renderWeeks(data.weeks);
+    renderRuns(data.runs || { rows: [] });
+  }
+  async function load() {
+    const serial = ++loadSerial;
+    syncUrl();
+    setControls();
+    byId("error").hidden = true;
+    try {
+      const modelReport = await report("model", { model: null, limit: 1000 });
+      if (serial !== loadSerial) return;
+      const modelRows = modelReport.rows;
+      const models = modelRows.map((row) => row.key).sort();
+      if (state.model && !models.includes(state.model)) {
+        // A backend change can invalidate the selected model; do not keep an incompatible filter.
+        state.model = "";
+        syncUrl();
+      }
+      populateModels(models);
+      setControls();
+      const colorPlan = assignSeriesColors(modelRows.map((row) => ({ name: row.key, generated: row.output })), "light");
+      const individualModels = state.model ? [state.model] : colorPlan.filter((item) => item.name !== "Other").map((item) => item.name);
+      const speedModels = state.model ? [state.model] : colorPlan.map((item) => item.name);
+      const backends = state.backend ? [state.backend] : ["pi", "claude"];
+      const [day, sessions, weeks, backendEntries, speedEntries, runs] = await Promise.all([
+        report("day"),
+        report("caller_session"),
+        report("week"),
+        Promise.all(backends.map(async (backend) => [backend, await report("day", { backend })] )),
+        Promise.all(speedModels.map(async (model) => model === "Other"
+          ? [model, await report("day", { model: null, excludeModel: individualModels })]
+          : [model, await report("day", { model })] )),
+        state.session ? report("run", { callerSession: state.session }) : Promise.resolve(null)
+      ]);
+      if (serial !== loadSerial) return;
+      data = {
+        models,
+        modelRows,
+        day,
+        sessions,
+        weeks,
+        backendDays: Object.fromEntries(backendEntries),
+        speedReports: speedEntries,
+        runs
+      };
+      render();
+    } catch (error) {
+      if (serial !== loadSerial) return;
+      byId("error").textContent = error instanceof Error ? error.message : String(error);
+      byId("error").hidden = false;
+    }
+  }
+  async function selectSession(session) {
+    state.session = session;
+    syncUrl();
+    if (data) renderSessions(data.sessions);
+    byId("runsSection").hidden = false;
+    byId("runsTitle").textContent = `Runs in ${session}`;
+    byId("runsTable").innerHTML = `<p class="no-data">Loading runs…</p>`;
+    try {
+      const runs = await report("run", { callerSession: session });
+      if (state.session !== session) return;
+      if (data) data.runs = runs;
+      renderRuns(runs);
+      // Scroll only when the runs heading is below the visible area, so a click does not move the table under the pointer.
+      const top = byId("runsSection").getBoundingClientRect().top;
+      if (top > window.innerHeight - 80) window.scrollBy({ top: top - window.innerHeight + 160, behavior: "smooth" });
+    } catch (error) {
+      byId("runsTable").innerHTML = `<p class="error">${escapeHtml(error instanceof Error ? error.message : String(error))}</p>`;
+    }
+  }
+  byId("filters").addEventListener("change", (event) => {
+    if (event.target.id === "fromFilter") state.from = event.target.value;
+    if (event.target.id === "toFilter") state.to = event.target.value;
+    if (event.target.id === "backendFilter") state.backend = event.target.value;
+    if (event.target.id === "modelFilter") state.model = event.target.value;
+    state.session = "";
+    load();
+  });
+  document.querySelectorAll("[data-preset]").forEach((button) => button.addEventListener("click", () => {
+    const days = Number(button.dataset.preset);
+    state.to = todayKey();
+    state.from = addDays(state.to, -(days - 1));
+    state.session = "";
+    load();
+  }));
+  byId("sessionsTable").addEventListener("click", (event) => {
+    const sort = event.target.closest("[data-sort-key]");
+    if (sort && data) {
+      const key = sort.dataset.sortKey;
+      if (state.sessionSort.key === key) state.sessionSort.direction = state.sessionSort.direction === "asc" ? "desc" : "asc";
+      else state.sessionSort = { key, direction: "desc" };
+      renderSessions(data.sessions);
+      return;
+    }
+    const row = event.target.closest("tr[data-session]");
+    if (row) selectSession(row.dataset.session);
+  });
+  byId("sessionsTable").addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return;
+    const row = event.target.closest("tr[data-session]");
+    if (row) selectSession(row.dataset.session);
+  });
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest(".table-toggle");
+    if (!button) return;
+    const table = byId(button.dataset.target);
+    const chart = byId(button.dataset.target.replace(/Table$/, "Chart"));
+    const showTable = table.hidden;
+    // Keep the button where it was if the browser clamps scrollY when the swap shortens a page scrolled to its end.
+    const before = button.getBoundingClientRect().top;
+    table.hidden = !showTable;
+    if (chart) chart.hidden = showTable;
+    window.scrollBy(0, button.getBoundingClientRect().top - before);
+    button.textContent = showTable ? "chart" : "table";
+    hideTooltip();
+  });
+  byId("themeToggle").addEventListener("click", () => {
+    const theme = currentTheme() === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = theme;
+    try { localStorage.setItem("agent-usage-theme", theme); } catch { /* Storage is optional. */ }
+    updateThemeButton();
+    render();
+  });
+  try {
+    const saved = localStorage.getItem("agent-usage-theme");
+    if (saved === "light" || saved === "dark") document.documentElement.dataset.theme = saved;
+  } catch { /* Storage is optional. */ }
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+    if (!document.documentElement.dataset.theme) render();
+  });
+  updateThemeButton();
+  load();
+})();
+</script>
+</body>
+</html>

@@ -8,6 +8,7 @@ import { resolveProfile, safeProfile, type SafeProfile } from "./profiles.js";
 import { getRun, listRuns, startRun } from "./backends/runs.js";
 import type { AgentAccess, AgentRunResult } from "./backends/types.js";
 import { persistRunLog, persistRunStart, truncateText } from "./payload.js";
+import { recordSyncUsage, recordUsage, usageReport } from "./usage.js";
 
 /** The agent_* tools: one interface over the backends (claude, pi, cursor) of agents.config.json. */
 
@@ -21,11 +22,11 @@ Backends (agents.config.json - enabled, model, timeouts):
 - cursor: disabled (no longer used).
 
 Tools:
-- agent_ask({ prompt, backend?, workspace?, access?, model?, session? }) - access "read" (default: look and answer, no
+- agent_ask({ prompt, backend?, workspace?, access?, model?, session?, caller_session? }) - access "read" (default: look and answer, no
   edits) or "edit" (may change files in the workspace: give it a branch or a worktree, then review the diff).
   session: omit for a one-off run; "new" keeps the session and returns its session_id; pass that id again to continue
   the same conversation (the agent keeps what it read and did).
-- agent_review({ backend?, workspace?, base?, extra? }) - review the working tree (or base...HEAD), read-only.
+- agent_review({ backend?, workspace?, base?, extra?, caller_session? }) - review the working tree (or base...HEAD), read-only.
 - agent_health({ backend? }), agent_backends() - what is enabled and reachable.
 - Long work in the background: agent_start (returns run_id at once) -> agent_status({ run_id }) every few minutes:
   the heartbeat, no model call - phase, since_last_event_ms, the last ~1000 tokens of what it did (tail), whether the
@@ -39,6 +40,7 @@ Tools:
   edit 2 h.
 
 Each local model has a work profile (task size, what not to delegate, lines every prompt must carry, what to re-check). Call \`agent_profile\` once per session before the first run and follow it.
+Pass \`caller_session\` to group runs by your chat across MCP restarts.
 
 Rules: parallel runs are limited per model by the maxConcurrent of its profiles rule, else per backend by the backend maxConcurrent (default 1; the local model server decides how many it can serve); a run started by an agent cannot start another
 (AGENT_BRIDGE_DEPTH); the answer is evidence to check, not a fact - verify file:line claims and run the tests yourself.
@@ -52,6 +54,11 @@ const workspaceSchema = z
   .string()
   .optional()
   .describe("Absolute path of the repo or folder the agent works in (its cwd); alias 'vp'; omit for the default.");
+const callerSessionSchema = z
+  .string()
+  .max(200)
+  .optional()
+  .describe("Optional caller chat label (maximum 200 characters) used to group usage runs.");
 
 function text(value: unknown) {
   return { content: [{ type: "text" as const, text: typeof value === "string" ? value : JSON.stringify(value, null, 2) }] };
@@ -101,6 +108,19 @@ function formatRun(tool: string, workspace: string, access: AgentAccess, r: Agen
   return { content: [{ type: "text" as const, text: header }], isError: !r.ok };
 }
 
+/** A rejected synchronous backend call is still a finished run with no observed usage. */
+function recordSyncError(backend: string, access: AgentAccess, callerSession: string | undefined, startedAt: number, model?: string): void {
+  recordUsage({
+    backend,
+    model: model?.trim() || null,
+    caller_session: callerSession,
+    access,
+    status: "error",
+    started_at: startedAt,
+    ended_at: Date.now(),
+  });
+}
+
 function reviewPrompt(workspace: string, base: string, extra: string): string {
   const diff = base.trim()
     ? `git diff ${base.trim()}...HEAD and git log --oneline ${base.trim()}..HEAD`
@@ -132,14 +152,15 @@ function registerRunTools(server: McpServer): void {
       access: z.enum(["read", "edit"]).optional().describe("read (default) or edit."),
       model: z.string().optional(),
       session: z.string().optional().describe('Omit: nothing kept. "new": a kept session. An id: continue that session.'),
+      caller_session: callerSessionSchema,
       timeout_ms: z.number().int().positive().optional().describe("Default: readTimeoutMs (10 min) / editTimeoutMs (2 h)."),
     },
-    async ({ prompt, backend, workspace, access, model, session, timeout_ms }) => {
+    async ({ prompt, backend, workspace, access, model, session, caller_session, timeout_ms }) => {
       try {
         const id = (backend ?? "pi") as "pi" | "claude";
         resolveBackend(id);   // (enabled?)
         const ws = resolveWorkspace(workspace);
-        const run = startRun(id, ws, access ?? "read", prompt.trim(), { model, session, timeoutMs: timeout_ms });
+        const run = startRun(id, ws, access ?? "read", prompt.trim(), { model, session, timeoutMs: timeout_ms, callerSession: caller_session });
         return text({
           run_id: run.id,
           backend: id,
@@ -269,6 +290,25 @@ export function registerAgentTools(server: McpServer): void {
   registerRunTools(server);
   server.tool("agent_guidelines", {}, async () => text(AGENT_GUIDELINES));
 
+  server.tool(
+    "agent_usage",
+    {
+      group_by: z.enum(["day", "week", "caller_session", "bridge_session", "pi_session", "model", "run"]),
+      from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("Inclusive local start date (YYYY-MM-DD)."),
+      to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("Inclusive local end date (YYYY-MM-DD)."),
+      backend: z.enum(["pi", "claude"]).optional(),
+      caller_session: callerSessionSchema,
+      limit: z.number().int().positive().optional().describe("Maximum grouped rows (default 50; the total is returned separately)."),
+    },
+    async ({ group_by, from, to, backend, caller_session, limit }) => {
+      try {
+        return text(usageReport({ group_by, from, to, backend, caller_session, limit }));
+      } catch (error) {
+        return errorResult("agent_usage", error);
+      }
+    },
+  );
+
   server.tool("agent_profile", { backend: backendSchema }, async ({ backend }) => {
     try {
       const id = backend?.trim() || loadAgentsConfig().defaultBackend;
@@ -337,14 +377,23 @@ export function registerAgentTools(server: McpServer): void {
           'Omit: a one-off run, nothing kept. "new": start a kept session - the result\'s session_id continues it. ' +
             "An earlier session_id: continue that conversation (same backend and workspace).",
         ),
+      caller_session: callerSessionSchema,
     },
-    async ({ prompt, backend, workspace, access, model, timeout_ms, session }) => {
+    async ({ prompt, backend, workspace, access, model, timeout_ms, session, caller_session }) => {
       try {
         const b = resolveBackend(backend);
         const ws = resolveWorkspace(workspace);
         const acc: AgentAccess = access ?? "read";
         persistRunStart("agent_ask", { backend: b.id, workspace: ws, access: acc });
-        const r = await b.run({ workspace: ws, prompt: prompt.trim(), tool: "agent_ask", access: acc, model, timeoutMs: timeout_ms, session });
+        const startedAt = Date.now();
+        let r: AgentRunResult;
+        try {
+          r = await b.run({ workspace: ws, prompt: prompt.trim(), tool: "agent_ask", access: acc, model, timeoutMs: timeout_ms, session });
+        } catch (error) {
+          recordSyncError(b.id, acc, caller_session, startedAt, model);
+          throw error;
+        }
+        recordSyncUsage(b.id, r, { access: acc, caller_session, started_at: startedAt, ended_at: Date.now() });
         const profile = safeProfile(b.id, r.model ?? null);
         return formatRun("agent_ask", ws, acc, r, profile);
       } catch (error) {
@@ -360,13 +409,22 @@ export function registerAgentTools(server: McpServer): void {
       workspace: workspaceSchema,
       base: z.string().optional().describe("Git ref of the diff base, e.g. origin/main; empty: the working tree."),
       extra: z.string().optional().describe("What to look at in particular."),
+      caller_session: callerSessionSchema,
     },
-    async ({ backend, workspace, base, extra }) => {
+    async ({ backend, workspace, base, extra, caller_session }) => {
       try {
         const b = resolveBackend(backend);
         const ws = resolveWorkspace(workspace);
         persistRunStart("agent_review", { backend: b.id, workspace: ws, access: "read" });
-        const r = await b.run({ workspace: ws, prompt: reviewPrompt(ws, base ?? "", extra ?? ""), tool: "agent_review", access: "read" });
+        const startedAt = Date.now();
+        let r: AgentRunResult;
+        try {
+          r = await b.run({ workspace: ws, prompt: reviewPrompt(ws, base ?? "", extra ?? ""), tool: "agent_review", access: "read" });
+        } catch (error) {
+          recordSyncError(b.id, "read", caller_session, startedAt);
+          throw error;
+        }
+        recordSyncUsage(b.id, r, { access: "read", caller_session, started_at: startedAt, ended_at: Date.now() });
         return formatRun("agent_review", ws, "read", r);
       } catch (error) {
         return errorResult("agent_review", error);

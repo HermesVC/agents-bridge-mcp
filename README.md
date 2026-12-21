@@ -1,4 +1,4 @@
-# cursor-agent-mcp → agent-bridge (v2.2.0)
+# cursor-agent-mcp → agent-bridge (v2.4.0)
 
 MCP-мост: **запустить другого агента на задачу и получить его ответ**. Бэкенды — в `agents.config.json`:
 
@@ -75,6 +75,22 @@ MCP-мост: **запустить другого агента на задачу
 модель не известна (сразу после старта), действует `maxConcurrent` бэкенда — держите его осторожным (1).
 При установленном `AGENT_BRIDGE_CONFIG` блок `profiles` должен быть в указанном файле — он заменяет `agents.config.json`.
 `agent_start` не возвращает поле `profile`; профиль доступен через `agent_profile` и `agent_health`.
+
+### Usage
+
+Каждый завершённый прогон (`done`, `error`, `cancelled`, `timed_out`) добавляет одну запись в SQLite-базу
+`logs/usage/usage.sqlite`: модель и профиль, caller/Pi session, статусы, токены, контекст, стоимость Claude и
+замеры скорости Pi. Путь можно переопределить переменной `AGENT_BRIDGE_USAGE_DIR`. При первом открытии старые
+`*.jsonl` файлы импортируются и переименовываются в `*.jsonl.imported-<unix ms>` (ничего не удаляется); если старый bridge снова создаёт `*.jsonl`, записи импортируются повторно с `INSERT OR IGNORE`.
+
+`agent_usage({ group_by, from?, to?, backend?, caller_session?, limit? })` даёт отчёт по `day`, `week`,
+`caller_session`, `bridge_session`, `pi_session`, `model` или `run`; диапазон дат включительно, по умолчанию последние
+30 дней. Передайте `caller_session` в `agent_start`, `agent_ask` или `agent_review`, чтобы группировать прогоны по
+вашему чату через перезапуски MCP.
+
+Визуальный дашборд: сначала `npm run build`, затем `npm run dashboard` (без `dist/usage-lib.js` он выведет
+`run npm run build first` и завершится с кодом 1). Он слушает только `127.0.0.1`, по умолчанию на `http://127.0.0.1:8097/`;
+порт меняется переменной `AGENT_BRIDGE_DASHBOARD_PORT`. Страница и API читают ту же SQLite-базу, без внешних библиотек.
 
 Подъём с нуля, переменные окружения и отладка — в [AGENTS.md](AGENTS.md).
 
@@ -179,7 +195,7 @@ MCP-мост **OpenCode → Cursor agent CLI** (обратное направл�
 
 ## Версионирование MCP
 
-Единый источник: `src/version.ts` → `MCP_VERSION` (сейчас **2.2.0**).
+Единый источник: `src/version.ts` → `MCP_VERSION` (сейчас **2.4.0**).
 
 После правок:
 

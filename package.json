@@ -1,6 +1,6 @@
 {
   "name": "cursor-agent-mcp",
-  "version": "2.2.0",
+  "version": "2.4.0",
   "description": "MCP bridge: run another coding agent (Claude Code, Pi with the local model; Cursor, disabled) and get its answer",
   "license": "Apache-2.0",
   "engines": {
@@ -9,7 +9,8 @@
   "type": "module",
   "scripts": {
     "dev": "tsx src/server.ts",
-    "build": "esbuild src/server.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/server.js",
+    "build": "esbuild src/server.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/server.js && esbuild src/usage.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/usage-lib.js",
+    "dashboard": "node scripts/usage-dashboard.mjs",
     "start": "node dist/server.js",
     "mcp": "node dist/server.js",
     "health": "tsx scripts/health.mjs"

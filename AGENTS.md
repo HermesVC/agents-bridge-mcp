@@ -81,6 +81,7 @@ node scripts/smoke-bridge.mjs --run-claude
   дочернему процессу (`src/backends/child.ts`) и что MCP самого агента
   стартует с этим env.
 - **Застрявший прогон:** `STUCK-RUNBOOK.md` — пошаговый разбор.
+- **Usage ledger:** finished runs are stored in `logs/usage/usage.sqlite` (old JSONL files are imported and renamed `.imported-<unix ms>`); `agent_usage` groups token use and speed by day, week, caller/Pi session, model or run, and `npm run dashboard` opens the local dashboard after `npm run build` (override the folder with `AGENT_BRIDGE_USAGE_DIR`).
 - **Heartbeat:** мост сам (без модели; модель о нём не знает и не отвлекается) каждые `heartbeat.intervalMinutes`
   минут (по умолчанию 10, `agents.config.json`) пишет по активным прогонам отчёт: последние `toolsCount` вызовов
   инструментов (имя, аргументы, длительность) + последние `textChars` символов текста модели + summary

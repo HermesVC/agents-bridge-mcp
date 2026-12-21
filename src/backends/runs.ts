@@ -10,6 +10,7 @@ import { backendConfig, heartbeatConfig, timeoutFor, type ResolvedHeartbeat } fr
 import { resolvePiModel } from "./pi-model.js";
 import { acquire, bridgeDepth, killTree, release } from "./child.js";
 import type { AgentAccess } from "./types.js";
+import { recordUsage, type UsageStatus } from "../usage.js";
 
 /**
  * Background runs (agent_start / agent_status / agent_message / agent_result / agent_cancel).
@@ -31,6 +32,9 @@ const STALL_MS = 5 * 60_000;        // (no event for this long, outside a compac
 const HEARTBEAT_TICK_MS = 10_000;   // (the scheduler's granularity: a due heartbeat is emitted on the next tick)
 const TOOL_RECORDS_KEPT = 10;       // (tool calls kept for the heartbeat's "last N" - more than it can show)
 const HEARTBEAT_LOG = path.resolve(LOG_DIR, "..", "heartbeats.log");   // (one line per heartbeat across all runs)
+const PI_FIRST_TOKEN_MARKERS = new Set([
+  "text_start", "text_delta", "thinking_start", "thinking_delta", "toolcall_start", "toolcall_delta", "toolcall_end",
+]);
 
 /**
  * The bridge's own periodic report (heartbeat): the model never sees it and nothing is asked of it - the bridge
@@ -44,10 +48,24 @@ const HEARTBEAT_DISCLAIMER =
 export type RunPhase =
   | "starting" | "thinking" | "writing" | "tool" | "compacting" | "waiting" | "done" | "error" | "cancelled" | "timed_out";
 
+export interface RunOptions {
+  model?: string;
+  session?: string;
+  timeoutMs?: number;
+  callerSession?: string;
+}
+
 interface Entry {
   at: number;
   kind: "thinking" | "text" | "tool_call" | "tool_result" | "compaction" | "user" | "note";
   text: string;
+}
+
+interface ClaudeCallUsage {
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  output: number;
 }
 
 /** One tool call of the running agent, timed by the bridge itself (the model knows nothing about this). */
@@ -169,6 +187,20 @@ export class AgentRun {
   calls = 0;
   contextPeak = 0;
   outputTokens = 0;
+  private inputTokens = 0;
+  private cacheReadTokens = 0;
+  private cacheWriteTokens = 0;
+  private prefillMs = 0;
+  private generateMs = 0;
+  private timedCalls = 0;
+  private processedTimed = 0;
+  private outputTimed = 0;
+  private costUsd: number | null = null;
+  private model: string | null = null;
+  private piMessageStart?: number;
+  private piMessageFirst?: number;
+  private claudeUsageByMessage = new Map<string, ClaudeCallUsage>();
+  private claudeAnonymousMessage = 0;
   private lastEventAt = Date.now();
   private ring: Entry[] = [];
   private ringChars = 0;
@@ -194,8 +226,10 @@ export class AgentRun {
     readonly workspace: string,
     readonly access: AgentAccess,
     private readonly prompt: string,
-    private readonly opts: { model?: string; session?: string; timeoutMs?: number },
-  ) {}
+    private readonly opts: RunOptions,
+  ) {
+    this.model = opts.model?.trim() || null;
+  }
 
   // ---- the event ring and the heartbeat
 
@@ -447,7 +481,9 @@ export class AgentRun {
   }
 
   private async startPi(): Promise<void> {
+    this.model = null;   // (auto is not a resolved model; wait for resolvePiModel)
     const resolved = await resolvePiModel(this.opts.model);
+    this.model = resolved.model ?? null;
     if (this.finished) return;   // (cancelled while we asked the model server: no process is spawned)
     const cfg = backendConfig("pi");
     const bin = cfg.bin || "pi";
@@ -474,6 +510,7 @@ export class AgentRun {
     else if (fresh) args.push("--session-id", fresh);
     else args.push("--resume", s);
     const model = this.opts.model?.trim() || cfg.model?.trim();
+    this.model = model || null;
     if (model) args.push("--model", model);
     if (this.access === "read") args.push("--permission-mode", "plan");
     else {
@@ -485,7 +522,7 @@ export class AgentRun {
     this.send({ type: "user", message: { role: "user", content: this.prompt } });
   }
 
-  private finish(phase: RunPhase, error?: string): void {
+  private finish(phase: UsageStatus, error?: string): void {
     if (this.finished) return;
     this.finished = true;
     this.phase = phase;
@@ -508,6 +545,29 @@ export class AgentRun {
     }
     release(this.backend);
     this.persist();
+    recordUsage({
+      run_id: this.id,
+      backend: this.backend,
+      model: this.model,
+      caller_session: this.opts.callerSession,
+      pi_session: this.backend === "pi" ? this.sessionId ?? null : null,
+      access: this.access,
+      status: phase,
+      started_at: this.startedAt,
+      ended_at: Date.now(),
+      calls: this.calls,
+      input: this.inputTokens,
+      cache_read: this.cacheReadTokens,
+      cache_write: this.cacheWriteTokens,
+      output: this.outputTokens,
+      context_peak: this.contextPeak,
+      prefill_ms: this.prefillMs,
+      generate_ms: this.generateMs,
+      timed_calls: this.timedCalls,
+      processed_timed: this.processedTimed,
+      output_timed: this.outputTimed,
+      cost_usd: this.backend === "claude" ? this.costUsd : null,
+    });
     this.logHeartbeatLine("finished", `Finished: ${phase}${this.error ? ` - ${this.error.slice(0, 200)}` : ""}.`);
     for (const w of this.doneWaiters.splice(0)) w();
   }
@@ -596,6 +656,12 @@ export class AgentRun {
 
   private onPiEvent(rec: Record<string, unknown>): void {
     const type = rec.type as string;
+    if (type === "turn_start") {
+      // (Headers can arrive only after prefill; turn_start precedes request preparation.)
+      this.piMessageStart = Date.now();
+      this.piMessageFirst = undefined;
+      return;
+    }
     if (type === "response") {
       if (rec.id === "task" && rec.success === false) this.finish("error", `pi refused the task: ${shortJson(rec.error)}`);
       return;
@@ -615,6 +681,11 @@ export class AgentRun {
     }
     if (type === "message_start") {
       const msg = rec.message as { role?: string; content?: unknown } | undefined;
+      if (msg?.role === "assistant") {
+        // message_start is the fallback for agents that do not emit turn_start.
+        if (this.piMessageStart === undefined) this.piMessageStart = Date.now();
+        this.piMessageFirst = undefined;
+      }
       if (msg?.role === "user") {
         // Compare plain text, not JSON: JSON escapes quotes and newlines, so a message with a quote in its
         // first 80 chars never matched, stayed "undelivered" and was re-sent on every agent_settled (FIX-4a, 2026-12-14).
@@ -629,6 +700,10 @@ export class AgentRun {
     }
     if (type === "message_update") {
       const ev = rec.assistantMessageEvent as { type?: string; delta?: string; toolCall?: { name?: string; arguments?: unknown } } | undefined;
+      if (this.piMessageStart !== undefined && this.piMessageFirst === undefined &&
+          PI_FIRST_TOKEN_MARKERS.has(ev?.type ?? "")) {
+        this.piMessageFirst = Date.now();
+      }
       if (ev?.type === "thinking_delta") {
         this.phase = "thinking";
         this.push("thinking", ev.delta ?? "");
@@ -663,13 +738,35 @@ export class AgentRun {
       return;
     }
     if (type === "message_end") {
-      const msg = rec.message as { role?: string; content?: unknown; usage?: Record<string, number>; stopReason?: string; errorMessage?: string } | undefined;
+      const msg = rec.message as { role?: string; content?: unknown; usage?: Record<string, number>; stopReason?: string; errorMessage?: string; model?: string } | undefined;
       if (msg?.role !== "assistant") return;
+      if (!this.model && typeof msg.model === "string" && msg.model.trim()) this.model = msg.model.trim();
       const u = msg.usage ?? {};
-      const ctx = (u.input ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0);
+      const num = (key: string) => {
+        const value = u[key];
+        return typeof value === "number" && Number.isFinite(value) ? value : 0;
+      };
+      const input = num("input");
+      const cacheRead = num("cacheRead");
+      const cacheWrite = num("cacheWrite");
+      const output = num("output");
+      const ctx = input + cacheRead + cacheWrite;
       this.calls++;
+      this.inputTokens += input;
+      this.cacheReadTokens += cacheRead;
+      this.cacheWriteTokens += cacheWrite;
       this.contextPeak = Math.max(this.contextPeak, ctx);
-      this.outputTokens += u.output ?? 0;
+      this.outputTokens += output;
+      if (this.piMessageStart !== undefined && this.piMessageFirst !== undefined) {
+        const endedAt = Date.now();
+        this.prefillMs += this.piMessageFirst - this.piMessageStart;
+        this.generateMs += endedAt - this.piMessageFirst;
+        this.timedCalls++;
+        this.processedTimed += input + cacheWrite;
+        this.outputTimed += output;
+      }
+      this.piMessageStart = undefined;
+      this.piMessageFirst = undefined;
       const text = Array.isArray(msg.content)
         ? msg.content.filter((b: { type?: string }) => b?.type === "text").map((b: { text?: string }) => b.text ?? "").join("\n").trim()
         : "";
@@ -697,10 +794,45 @@ export class AgentRun {
     }
   }
 
+  /** Count one usage per Claude message id; later blocks replace that id's earlier usage. */
+  private recordClaudeUsage(msg: { id?: unknown; usage?: Record<string, number> } | undefined): void {
+    const u = msg?.usage ?? {};
+    const num = (key: string) => {
+      const value = u[key];
+      return typeof value === "number" && Number.isFinite(value) ? value : 0;
+    };
+    const id = typeof msg?.id === "string" && msg.id ? `id:${msg.id}` : `anonymous:${++this.claudeAnonymousMessage}`;
+    this.claudeUsageByMessage.set(id, {
+      input: num("input_tokens"),
+      cacheRead: num("cache_read_input_tokens"),
+      cacheWrite: num("cache_creation_input_tokens"),
+      output: num("output_tokens"),
+    });
+    let input = 0;
+    let cacheRead = 0;
+    let cacheWrite = 0;
+    let output = 0;
+    let contextPeak = 0;
+    for (const usage of this.claudeUsageByMessage.values()) {
+      input += usage.input;
+      cacheRead += usage.cacheRead;
+      cacheWrite += usage.cacheWrite;
+      output += usage.output;
+      contextPeak = Math.max(contextPeak, usage.input + usage.cacheRead + usage.cacheWrite);
+    }
+    this.calls = this.claudeUsageByMessage.size;
+    this.inputTokens = input;
+    this.cacheReadTokens = cacheRead;
+    this.cacheWriteTokens = cacheWrite;
+    this.outputTokens = output;
+    this.contextPeak = contextPeak;
+  }
+
   private onClaudeEvent(rec: Record<string, unknown>): void {
     const type = rec.type as string;
     if (type === "system" && rec.subtype === "init") {
       if (typeof rec.session_id === "string" && this.sessionId) this.sessionId = rec.session_id;
+      if (!this.model && typeof rec.model === "string" && rec.model.trim()) this.model = rec.model.trim();
       return;
     }
     if (type === "system" && typeof rec.subtype === "string" && /compact/.test(rec.subtype)) {
@@ -708,12 +840,8 @@ export class AgentRun {
       return;
     }
     if (type === "assistant") {
-      const msg = rec.message as { content?: Array<Record<string, unknown>>; usage?: Record<string, number> } | undefined;
-      const u = msg?.usage ?? {};
-      const ctx = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
-      this.calls++;
-      this.contextPeak = Math.max(this.contextPeak, ctx);
-      this.outputTokens += u.output_tokens ?? 0;
+      const msg = rec.message as { id?: string; content?: Array<Record<string, unknown>>; usage?: Record<string, number> } | undefined;
+      this.recordClaudeUsage(msg);
       let text = "";
       for (const b of msg?.content ?? []) {
         if (b.type === "thinking") {
@@ -752,6 +880,7 @@ export class AgentRun {
     }
     if (type === "result") {
       this.claudeResults++;
+      if (typeof rec.total_cost_usd === "number" && Number.isFinite(rec.total_cost_usd)) this.costUsd = rec.total_cost_usd;
       if (typeof rec.result === "string" && rec.result.trim()) this.lastAssistantText = rec.result.trim();
       if (this.claudeResults >= this.claudeSent && !this.outbox.length) {
         this.result = this.lastAssistantText;
@@ -797,7 +926,7 @@ export function startRun(
   workspace: string,
   access: AgentAccess,
   prompt: string,
-  opts: { model?: string; session?: string; timeoutMs?: number },
+  opts: RunOptions,
 ): AgentRun {
   const run = new AgentRun(backend, workspace, access, prompt, opts);
   run.start();
