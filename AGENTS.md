@@ -50,7 +50,8 @@ node scripts/smoke-bridge.mjs --run-claude
 | `.env.example` | да | Шаблон `.env` с пояснениями каждой переменной |
 | `agents.local.json` (опц.) | **нет** | Альтернативный конфиг бэкендов через `AGENT_BRIDGE_CONFIG` — если бэкенду нужен абсолютный путь к бинарю именно на этой машине |
 
-- **Work profiles:** тексты моделей лежат в `profiles/`; ключ `profiles` в конфиге бэкенда задаёт каталог, правила
+- **Work profiles:** локальная настройка пользователя, не в git: тексты моделей — в нетрекаемой `profiles/` (пример —
+  `profiles.example/`), блок `profiles` — в нетрекаемом конфиге. Ключ `profiles` в конфиге бэкенда задаёт каталог, правила
   совпадения с моделью и `default`. Инструмент `agent_profile` отдаёт выбранный текст. При установленном
   `AGENT_BRIDGE_CONFIG` блок `profiles` должен быть в указанном файле (он заменяет `agents.config.json`).
   `agent_start` не возвращает поле `profile`; профиль доступен через `agent_profile` и `agent_health`.

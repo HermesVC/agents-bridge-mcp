@@ -49,17 +49,23 @@ MCP-мост: **запустить другого агента на задачу
 Для локальной модели мост отдаёт профиль работы (размер задачи, что не делегировать, обязательные строки в промпте и
 что перепроверить). Вызовите `agent_profile({ backend? })` один раз за сессию до первого запуска и следуйте тексту.
 
+Профили — ваша локальная настройка, не часть репозитория: у каждого свои модели. Папка `profiles/` и блок
+`profiles` не трекаются. Начните с примера: скопируйте `profiles.example/default.md` в `profiles/default.md`,
+напишите `profiles/<id>.md` для своих моделей и добавьте блок в свой нетрекаемый конфиг (`AGENT_BRIDGE_CONFIG`,
+например `agents.local.json`, бэкенд `pi`):
+
 ```json
 "profiles": {
   "dir": "profiles",
   "rules": [
-    { "match": "nemochonk", "profile": "mistral-5-nano" },
-    { "match": "mistral", "profile": "mistral-5-nano" },
-    { "match": "qwen4", "profile": "qwen4" }
+    { "match": "my-big-model", "profile": "my-big-model", "maxConcurrent": 1 },
+    { "match": "my-small-model", "profile": "my-small-model", "maxConcurrent": 2 }
   ],
   "default": "default"
 }
 ```
+
+Без блока `profiles` мост работает как раньше: `agent_profile` отвечает, что профилей нет.
 
 `dir` — каталог профилей относительно корня репозитория или абсолютный путь. Правила — case-insensitive substring
 совпадения с resolved model id; первое совпадение побеждает, без совпадения или модели используется `default`.

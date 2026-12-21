@@ -4,3 +4,4 @@ dist/
 logs/
 agents.local*.json
 agents.local.json.bak-*
+profiles/

@@ -11,7 +11,7 @@
     "pi model \"auto\": GET serverUrl/models, then the provider of ~/.pi/agent/models.json on the same baseUrl that lists that id (a provider whose name ends in preferProviderSuffix, default '-sub', preferred); nothing found -> fallbackModel, then Pi's own default.",
     "bin/node omitted on purpose: resolved from PATH (cross-spawn handles .cmd shims on Windows). Keep this file machine-neutral; absolute paths only in an untracked config via AGENT_BRIDGE_CONFIG.",
     "heartbeat: the bridge's own periodic status report (no model call, the model never sees it): every intervalMinutes each active run logs the last toolsCount tool calls (name, args, duration) and the last textChars chars of model text to logs/runs/<id>.heartbeat.json + logs/heartbeats.log; agent_status exposes heartbeat.last. summary 'All fine: the agent is working.' when healthy.",
-    "profiles: per-model work profiles (profiles/<id>.md, served by agent_profile); rules match a case-insensitive substring of the resolved model id, first match wins, default when nothing matches. A rule may set maxConcurrent: the run limit for that model (its server slots), over the backend maxConcurrent, which stays the limit until a model is known. With AGENT_BRIDGE_CONFIG the block must be in that file (it replaces this one)."
+    "profiles (optional, per user): work profiles of your local models live in the untracked profiles/ folder and the profiles block (rules, per-model maxConcurrent) in your untracked config via AGENT_BRIDGE_CONFIG; see README \"Work profiles\" and profiles.example/."
   ],
   "defaultBackend": "pi",
   "heartbeat": {
@@ -44,28 +44,7 @@
       "readTimeoutMs": 600000,
       "editTimeoutMs": 7200000,
       "readTools": "read,grep,find,ls",
-      "extraArgs": [],
-      "profiles": {
-        "dir": "profiles",
-        "rules": [
-          {
-            "match": "nemochonk",
-            "profile": "mistral-5-nano",
-            "maxConcurrent": 1
-          },
-          {
-            "match": "mistral",
-            "profile": "mistral-5-nano",
-            "maxConcurrent": 1
-          },
-          {
-            "match": "qwen4",
-            "profile": "qwen4",
-            "maxConcurrent": 2
-          }
-        ],
-        "default": "default"
-      }
+      "extraArgs": []
     }
   }
 }
